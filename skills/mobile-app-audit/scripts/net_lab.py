@@ -15,7 +15,7 @@ Point the app at http://10.0.2.2:8090 (emulator), for example with its --dart-de
 app: move the server to another port and let the lab listen on the port the app expects. Works for every framework that uses HTTP.
 Forwards only to hosts in the config's test_hosts. Listens on this computer only.
 """
-import argparse, http.client, json, re, select, socket, ssl, sys, threading, time, urllib.request
+import argparse, http.client, json, re, select, socket, socketserver, ssl, sys, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -193,6 +193,10 @@ def handler(target):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)  # the standard one looks up the host name, which takes half a minute on some Macs
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
+
 
 def ask(port, **q):
     op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -215,9 +219,10 @@ def main():
         ok, why = host_allowed(a.to or "", load_config(find_run(a.run)))
         if not ok:
             die(why)
-        print(f"listening on 127.0.0.1:{a.listen} (emulator: 10.0.2.2:{a.listen}), forwarding to {a.to}", flush=True)
         try:
-            Server(("127.0.0.1", a.listen), handler(a.to)).serve_forever()
+            srv = Server(("127.0.0.1", a.listen), handler(a.to))
+            print(f"listening on 127.0.0.1:{a.listen} (emulator: 10.0.2.2:{a.listen}), forwarding to {a.to}", flush=True)
+            srv.serve_forever()
         except KeyboardInterrupt:
             return
         except OSError as e:

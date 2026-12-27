@@ -1,5 +1,5 @@
 """Small backend with bugs planted on purpose, for testing the audit tools. Never deploy it."""
-import json,sys,time
+import json,socketserver,sys,time
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 U={"a":dict(id="a",email="anna@example.com",role="user",premium=False,password_hash="$2b$12$abcdefghijklmnopqrstuv"),"b":dict(id="b",email="ben@example.com",role="user",premium=False,password_hash="$2b$12$zzzz")}
 TOK={"tok-aaaa-1111-2222":"a","tok-bbbb-1111-2222":"b"};BOOK=[]
@@ -30,4 +30,7 @@ class H(BaseHTTPRequestHandler):
         taken=any(x["slot"]==b["slot"] for x in BOOK);time.sleep(.05)                             # planted race
         if taken:return s.out(409,{"error":"taken"})
         BOOK.append(dict(slot=b["slot"],user=s.me()));s.out(201,{"id":len(BOOK),"slot":b["slot"]})
-ThreadingHTTPServer(("127.0.0.1",int(sys.argv[1]) if len(sys.argv)>1 else 8099),H).serve_forever()
+class Server(ThreadingHTTPServer):
+    def server_bind(s):
+        socketserver.TCPServer.server_bind(s);s.server_name,s.server_port="127.0.0.1",s.server_address[1]  # no slow name lookup on macOS
+Server(("127.0.0.1",int(sys.argv[1]) if len(sys.argv)>1 else 8099),H).serve_forever()

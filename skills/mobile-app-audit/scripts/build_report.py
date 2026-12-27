@@ -9,7 +9,7 @@ import argparse, json, re, sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit import (CATEGORIES, OUT, howto, scope_note, SEC, SEC_CATEGORIES, SEVS, RANK, OPEN_STATES, category_status, counts, decision,
+from audit import (CATEGORIES, OUT, scope_note, SEC, SEC_CATEGORIES, SEVS, RANK, OPEN_STATES, category_status, counts, decision,
                    open_bugs, problems, score, security_decision)
 from export_fixes import done_when, export
 from common import COMPILED, die, find_run, now, redact
@@ -406,7 +406,6 @@ def build(run, draft):
             f = lambda s: sum(c["status"] == s for c in cs)
             rows.append([m["name"]] + [f(s) for s in ("PASS", "FAIL", "PARTIAL", "BLOCKED", "NOT_TESTED")])
     X.append(grid(["Module", "Passed", "Failed", "Partial", "Blocked", "Not tested"], rows, (40, 12, 12, 12, 12, 12)))
-    tips = howto()
     ex = lambda *s: [c for c in L["cases"] if c["status"] in s]
     X += [Spacer(1, 8), P(f"Executed in full: {cnt['PASS'] + cnt['FAIL']}. Partially executed: {cnt['PARTIAL']}. Not executed: {cnt['NOT_TESTED']}. Blocked by missing access: {cnt['BLOCKED']}.")]
     sec("Passed test cases", "Each pass has recorded evidence. The evidence index lists the files.")
@@ -429,8 +428,8 @@ def build(run, draft):
         for c in cs:
             r = latest(c)
             why = r.get("reason", "No reason recorded.") + (f" Tried: {r['tried']}" if r.get("tried") else "")
-            groups.setdefault((why, r.get("unblock") or (tips[c["id"]]["how"] if c["id"] in tips and s != "BLOCKED" else "")), []).append(c)
-        X.append(grid(["Cases", "Reason", "How to finish it"], [[ranges(c["id"] for c in g) + (f"\n{g[0]['title']}" if len(g) == 1 else ""), k[0], k[1]] for k, g in groups.items()], (34, 40, 26)))
+            groups.setdefault((why, r.get("unblock", "")), []).append(c)
+        X.append(grid(["Cases", "Reason", "What is needed"], [[ranges(c["id"] for c in g) + (f"\n{g[0]['title']}" if len(g) == 1 else ""), k[0], k[1]] for k, g in groups.items()], (34, 40, 26)))
 
     conf = sorted([b for b in L["bugs"] if b["confidence"] == "CONFIRMED"], key=lambda b: (RANK[b["severity"]], b["id"]))
     sec("Frontend defects", brk=True)
