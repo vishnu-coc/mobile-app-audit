@@ -9,12 +9,14 @@
   device.py perm grant|revoke android.permission.CAMERA
   device.py set dark on|off | set font 2.0 | set rotate 0..3 | set size 720x1280|reset
   device.py perf NAME            start time, memory, frames, CPU
-  device.py lowmem
+  device.py lowmem | ready                             "ready" closes a hung system dialog and waits until the emulator is calm
+  device.py splash NAME                                pictures during a cold start: splash and loading screens
+  device.py gallery FILE                               puts a picture or file into the device's gallery and Downloads
   device.py scroll [up|down] --times 10 --ms 250      flings the middle of the screen, there and back; needs no widget ids
 
 --serial picks the device (or AUDIT_SERIAL). The app id comes from the audit config. Files go to the run folder.
 """
-import argparse, json, os, re, shutil, signal, subprocess, sys, time
+import argparse, contextlib, json, os, re, shutil, signal, subprocess, sys, time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -112,6 +114,40 @@ def front():
     return m[1] if m else "unknown"
 
 
+def package_info(pkg):
+    d = sh(f"dumpsys package {pkg}", ok=True)
+    return " ".join(re.findall(r"versionName=\S+|versionCode=\d+", d)[:2])
+
+
+def build_kind(pkg):
+    """Flutter marks profile builds as debuggable too, so look at what is inside the app."""
+    apk = next((l[8:].strip() for l in sh(f"pm path {pkg}", ok=True).splitlines() if l.startswith("package:")), "")
+    names = sh(f"unzip -l '{apk}' 2>/dev/null | grep -E 'kernel_blob.bin|flutter_assets/AssetManifest'", ok=True) if apk else ""
+    if "flutter_assets" in names:
+        return "debug" if "kernel_blob.bin" in names else "profile or release"
+    return "debug" if re.search(r"\bDEBUGGABLE\b", sh(f"dumpsys package {pkg}", ok=True)) else "profile or release"
+
+
+def ready(pkg):
+    """A slow emulator often shows "System UI isn't responding". That is the emulator's trouble, not the app's."""
+    tree = ET.Element("none")
+    for _ in range(20):
+        w, load = front(), sh("cat /proc/loadavg", ok=True).split()
+        if "Not Responding" in w and pkg not in w:
+            with contextlib.suppress(SystemExit):
+                tree = ui_tree()
+            for n in tree.iter("node"):
+                if n.get("resource-id") == "android:id/aerr_wait":
+                    b = list(map(int, re.findall(r"-?\d+", n.get("bounds"))))
+                    sh(f"input tap {(b[0] + b[2]) // 2} {(b[1] + b[3]) // 2}")
+            time.sleep(6)
+            continue
+        if not load or float(load[0]) < 6:
+            return w
+        time.sleep(6)
+    return front()
+
+
 def ui_tree():
     """uiautomator needs a quiet screen, so an animation or a slow emulator can make it fail at first."""
     said = ""
@@ -134,7 +170,7 @@ def png(path):
 
 
 def perf(pkg, out):
-    debug = "DEBUGGABLE" in sh(f"dumpsys package {pkg}", ok=True)
+    debug = build_kind(pkg) == "debug"
     r = {"serial": SERIAL, "emulator": is_emulator() or sh("getprop ro.kernel.qemu", ok=True).strip() == "1",
          "build": "debug" if debug else "profile or release"}
     if debug:
@@ -220,6 +256,7 @@ def main():
             if any(d[0] == SERIAL and d[1] == "device" for d in online()) and \
                     sh("getprop sys.boot_completed", ok=True).strip() == "1":
                 sh("svc power stayon true", ok=True)
+                sh("settings put global hide_error_dialogs 1", ok=True)  # crashes and hangs are read from the log instead
                 sh("input keyevent 82", ok=True)
                 print(f"{SERIAL} is ready after {time.time() - t0:.0f}s")
                 return
@@ -254,12 +291,14 @@ def main():
     rel = lambda f: f.relative_to(run).as_posix()
 
     if c == "install":
-        apk = arg(0, "an APK path")
+        apk, before = arg(0, "an APK path"), package_info(pkg)
         if not a.upgrade:
             adb("uninstall", pkg, ok=True)
         print(adb("install", *(["-r"] if a.upgrade else []), "-t", apk, timeout=300).strip())
-        v = sh(f"dumpsys package {pkg}")
-        print(" ".join(re.findall(r"versionName=\S+|versionCode=\d+", v)[:2]))
+        after = package_info(pkg)
+        print(f"{before or 'not installed'} -> {after}, {build_kind(pkg)} build")
+        if a.upgrade and before == after:
+            print("warning: the version did not change. Build the new file with a higher --build-number")
     elif c == "uninstall":
         print(adb("uninstall", pkg).strip())
     elif c == "clear":
@@ -404,6 +443,27 @@ def main():
                 "size": f"wm size {v}"}
         sh(cmds.get(k) or die("set dark, font, rotate or size"))
         print(f"{k} = {v}")
+    elif c == "ready":
+        print("in front: " + ready(pkg))
+    elif c == "splash":
+        arg(0, "a name")
+        sh(f"am force-stop {pkg}")
+        time.sleep(1)
+        act, t0 = resolve(pkg), time.time()
+        sh(f"am start -n {act}")
+        for i in range(6):
+            f = out("screens", f"{x[0]}-{i + 1}", "png")
+            png(f)
+            print(f"{time.time() - t0:4.1f}s {rel(f)}")
+            time.sleep(0.3)
+    elif c == "gallery":
+        f = Path(arg(0, "a file"))
+        if not f.is_file() or not re.fullmatch(r"[A-Za-z0-9._\-]+", f.name):
+            die("the file does not exist, or its name has spaces or special characters")
+        for d in ("Pictures", "Download"):
+            adb("push", str(f), f"/sdcard/{d}/{f.name}")
+            sh(f"am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/{d}/{f.name}", ok=True)
+        print(f"{f.name} is in the gallery and in Downloads")
     elif c == "lowmem":
         print(sh(f"am send-trim-memory {pkg} RUNNING_CRITICAL", ok=True).strip() or "sent RUNNING_CRITICAL")
         print(f"pid after: {pid(pkg) or 'PROCESS DIED'}")

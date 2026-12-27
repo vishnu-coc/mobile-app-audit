@@ -40,12 +40,12 @@ AUTH-15 | high | ui,api | 1 | Account recovery
 [ONB] Onboarding | Onboarding | optional
 ONB-01 | high | ui | 1 | Onboarding screens shown on first run only
 ONB-02 | medium | ui | 1 | App language selection
-ONB-03 | high | ui,api,db | 1 | Native language selection
-ONB-04 | high | ui,api,db | 1 | Learning language selection
-ONB-05 | high | ui,api,db | 1 | Language proficiency and CEFR level selection
-ONB-06 | medium | ui,api,db | 1 | Learning goals
+ONB-03 | high | ui,api,db | 1 | First group of set-up choices is saved
+ONB-04 | high | ui,api,db | 1 | Second group of set-up choices is saved
+ONB-05 | high | ui,api,db | 1 | Level or experience selection
+ONB-06 | medium | ui,api,db | 1 | Goals
 ONB-07 | medium | ui,api,db | 1 | Interests
-ONB-08 | medium | ui,api,db | 1 | Partner preferences
+ONB-08 | medium | ui,api,db | 1 | Other preferences
 ONB-09 | high | ui | 1 | Form validation
 ONB-10 | medium | ui | 1 | Back navigation keeps answers
 ONB-11 | high | ui | 1 | App restart during onboarding
@@ -55,8 +55,8 @@ ONB-13 | critical | api,db | 1 | All submitted onboarding data is saved correctl
 [PROF] Profile management | Profile | core
 PROF-01 | high | ui,api | 1 | View profile
 PROF-02 | high | ui,api,db | 1 | Edit and save profile details
-PROF-03 | high | ui,api,db | 1 | Change languages
-PROF-04 | medium | ui,api,db | 1 | Update proficiency levels
+PROF-03 | high | ui,api,db | 1 | Change the main choices, such as language, region or category
+PROF-04 | medium | ui,api,db | 1 | Update levels or other details
 PROF-05 | medium | ui,api,db | 1 | Update interests
 PROF-06 | medium | ui,api,db | 1 | Update preferences
 PROF-07 | medium | ui | 1 | Cancel discards changes
@@ -70,14 +70,14 @@ ASMT-03 | medium | ui | 1 | Navigate between questions, none missing
 ASMT-04 | high | ui,api,db | 1 | Submit answers
 ASMT-05 | medium | ui,api | 1 | Incomplete assessment
 ASMT-06 | high | ui,api | 1 | Results screen matches the server result
-ASMT-07 | critical | api,db | 1 | Score and CEFR level match an independent calculation
+ASMT-07 | critical | api,db | 1 | Score or level matches an independent calculation
 ASMT-08 | high | db | 1 | Result persistence in the backend
 
 [MATCH] Matching or discovery | Matching | optional
-MATCH-01 | high | ui,api | 1 | Discover partners
-MATCH-02 | critical | ui,api,db | 2 | Matches respect language compatibility
-MATCH-03 | high | api,db | 2 | Native and learning combinations are correct
-MATCH-04 | high | ui,api | 1 | Partner preferences are applied
+MATCH-01 | high | ui,api | 1 | Discover people or items
+MATCH-02 | critical | ui,api,db | 2 | Matches follow the matching rule
+MATCH-03 | high | api,db | 2 | The rule holds in both directions
+MATCH-04 | high | ui,api | 1 | Preferences are applied
 MATCH-05 | medium | ui | 1 | No available matches
 MATCH-06 | medium | ui,api | 1 | Refresh matches
 MATCH-07 | high | ui,api,db | 2 | Accept or reject a match
@@ -101,8 +101,8 @@ CHAT-11 | high | ui | 2 | Sending while the network is disconnected
 CHAT-12 | high | ui,api | 2 | Queued messages after reconnection
 CHAT-13 | high | ui,api | 2 | Chat history and pagination
 CHAT-14 | medium | ui,api | 2 | Read and unread status
-CHAT-15 | medium | ui,api | 1 | Translation
-CHAT-16 | medium | ui,api | 1 | Language correction
+CHAT-15 | medium | ui,api | 1 | Translation, if offered
+CHAT-16 | medium | ui,api | 1 | Correction or other message tools, if offered
 CHAT-17 | high | ui,api,db | 2 | Conversation persists after reinstall and login
 
 [CALL] Audio and video calling | Audio/video calls | optional
@@ -141,10 +141,10 @@ BOOK-06 | high | ui,api | 1 | Past dates are refused by the server
 BOOK-07 | high | api | 1 | Invalid time slots are refused by the server
 BOOK-08 | critical | ui,api,db | 1 | Time zone handling, including daylight saving
 BOOK-09 | medium | ui,api | 1 | Upcoming sessions
-BOOK-10 | medium | ui,api | 1 | Available Later
+BOOK-10 | medium | ui,api | 1 | Waiting list or available later, if offered
 BOOK-11 | high | ui,api | 1 | Booking confirmation
 BOOK-12 | high | ui,api | 1 | Booking persists after restart
-BOOK-13 | medium | ui,api | 1 | Partner details
+BOOK-13 | medium | ui,api | 1 | Details of the other person or place
 BOOK-14 | high | ui,api | 2 | Session starts from a booking
 
 [PAY] Subscription and payments | Subscriptions | optional
@@ -253,7 +253,7 @@ API-06 | critical | api,db | 1 | Critical business rules are enforced by the ser
 API-07 | high | api,db | 1 | Concurrent writes, no race conditions
 API-08 | medium | api | 1 | Pagination on every list endpoint
 API-09 | medium | log | 1 | No N+1 or slow queries
-API-10 | high | api,log | 1 | WebSocket or realtime failure handling
+API-10 | high | api,log | 1 | Live connection failure handling, if the app has one
 
 [DB] Database | Database | core
 DB-01 | critical | db | 1 | Writes from the app are stored correctly
@@ -272,7 +272,7 @@ PERF-05 | high | log | 1 | Memory use over a long session
 PERF-06 | medium | log | 1 | CPU use at idle and under load
 PERF-07 | low | log | 1 | Battery impact (needs a physical device)
 PERF-08 | low | log | 1 | Network usage
-PERF-09 | high | log | 1 | WebSocket stability over time
+PERF-09 | high | log | 1 | Live connection stays stable over time, if the app has one
 PERF-10 | high | ui,perf | 1 | Frame rendering and jank on the key screens, with the performance overlay
 PERF-11 | medium | ui,perf | 1 | Large list scrolling
 PERF-12 | high | ui,log | 1 | Slow network

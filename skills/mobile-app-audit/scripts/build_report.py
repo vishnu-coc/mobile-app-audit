@@ -9,7 +9,7 @@ import argparse, json, re, sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit import (CATEGORIES, SEC, SEC_CATEGORIES, SEVS, RANK, OPEN_STATES, category_status, counts, decision,
+from audit import (CATEGORIES, OUT, howto, scope_note, SEC, SEC_CATEGORIES, SEVS, RANK, OPEN_STATES, category_status, counts, decision,
                    open_bugs, problems, score, security_decision)
 from export_fixes import done_when, export
 from common import COMPILED, die, find_run, now, redact
@@ -147,7 +147,7 @@ def module_chart(L):
     order = ["PASS", "PARTIAL", "FAIL", "BLOCKED", "NOT_TESTED"]
     rows = []
     for m in L["modules"]:
-        cs = [c for c in L["cases"] if c["module"] == m["key"] and c["status"] != "NA"]
+        cs = [c for c in L["cases"] if c["module"] == m["key"] and c["status"] not in OUT]
         if cs:
             rows.append((m["name"], [sum(c["status"] == s for c in cs) for s in order], len(cs)))
     sec = [s for s in L["security"] if s["status"] != "NA"]
@@ -294,6 +294,7 @@ def questions(L, dec):
         if n or not ss:
             return ("Not verified", GREY), "Not fully verified: " + (", ".join(n) or "no applicable module") + "."
         return (("Yes, with warnings", WARN), "Warnings in " + ", ".join(w) + ".") if w else (("Yes", GOOD), yes)
+    has = lambda *cats: any(st[c]["status"] != "NOT APPLICABLE" for c in cats)
     func = [c for c in CATEGORIES if c not in ("Security", "Performance", "Automated test coverage", "Backend APIs", "Database")]
     sd, sw = security_decision(L)
     rows = [("Does the entire application work correctly?", *ans(func, "All applicable functional modules passed.", "Failures in")),
@@ -301,7 +302,7 @@ def questions(L, dec):
             ("Are all backend APIs returning correct responses?", *ans(["Backend APIs"], "All API cases passed.", "Failures in")),
             ("Is the database storing the correct information?", *ans(["Database"], "All database cases passed.", "Failures in")),
             ("Are all user journeys working?", *ans([c for c in func if c not in ("Stability", "Frontend UI/UX")], "All journeys passed.", "Failures in")),
-            ("Are real-time features stable?", *ans(["Chat", "Audio/video calls", "Notifications"], "Realtime cases passed.", "Failures in"))]
+            *([("Are real-time features stable?", *ans(["Chat", "Audio/video calls", "Notifications"], "Realtime cases passed.", "Failures in"))] if has("Chat", "Audio/video calls", "Notifications") else [])]
     found = sd == "NOT SECURE" or any(s["status"] == "FAIL" for s in L["security"])
     rows += [("Are there security vulnerabilities?", ("Yes", CRIT) if found else ("Not verified", GREY) if sd == "NOT VERIFIED" else ("None found in scope", GOOD), sw),
              ("Are there performance issues?", *{"FAIL": (("Yes", CRIT), st["Performance"]["why"]), "NOT TESTED": (("Not verified", GREY), st["Performance"]["why"]),
@@ -389,7 +390,7 @@ def build(run, draft):
     X.append(kv([("Environment", env["name"]), ("API reachable", yn(acc.get("api"))), ("Database readable", yn(acc.get("db"))), ("Backend source available", yn(acc.get("backend_source"))), ("Devices or sessions used", str(acc.get("devices", 0))),
                  ("Physical devices", str(acc.get("physical_devices", 0))), ("Access notes", acc.get("notes")), ("Tools", env.get("tools")), ("Fixes authorised", yn(L["config"].get("allow_fixes")))]))
     if not acc.get("physical_devices"):
-        X += [Spacer(1, 6), P("No physical phone was used. Emulator results do not prove behaviour on real cameras, microphones, batteries or mobile networks.", "soft")]
+        X += [Spacer(1, 6), P("No physical phone was used. Emulator results do not prove behaviour on real phone hardware or mobile networks.", "soft")]
     sec("Device and OS information")
     X.append(kv([("Device", env.get("device")), ("Operating system", env.get("os"))]))
     sec("Application version and build number")
@@ -400,13 +401,14 @@ def build(run, draft):
     sec("Complete test case summary")
     rows = []
     for m in L["modules"]:
-        cs = [c for c in L["cases"] if c["module"] == m["key"]]
-        if cs:
+        cs = [c for c in L["cases"] if c["module"] == m["key"] and c["status"] not in OUT]
+        if cs:  # features the app does not have never appear in the report
             f = lambda s: sum(c["status"] == s for c in cs)
-            rows.append([m["name"]] + [f(s) for s in ("PASS", "FAIL", "PARTIAL", "BLOCKED", "NOT_TESTED", "NA")])
-    X.append(grid(["Module", "Passed", "Failed", "Partial", "Blocked", "Not tested", "N/A"], rows, (34, 11, 11, 11, 11, 12, 10)))
+            rows.append([m["name"]] + [f(s) for s in ("PASS", "FAIL", "PARTIAL", "BLOCKED", "NOT_TESTED")])
+    X.append(grid(["Module", "Passed", "Failed", "Partial", "Blocked", "Not tested"], rows, (40, 12, 12, 12, 12, 12)))
+    tips = howto()
     ex = lambda *s: [c for c in L["cases"] if c["status"] in s]
-    X += [Spacer(1, 8), P(f"Executed in full: {cnt['PASS'] + cnt['FAIL']}. Partially executed: {cnt['PARTIAL']}. Not executed: {cnt['NOT_TESTED']}. Blocked by missing access: {cnt['BLOCKED']}. Not applicable: {cnt['NA']}.")]
+    X += [Spacer(1, 8), P(f"Executed in full: {cnt['PASS'] + cnt['FAIL']}. Partially executed: {cnt['PARTIAL']}. Not executed: {cnt['NOT_TESTED']}. Blocked by missing access: {cnt['BLOCKED']}.")]
     sec("Passed test cases", "Each pass has recorded evidence. The evidence index lists the files.")
     lay = lambda r: " + ".join(x for x in ("ui", "api", "db", "media", "log", "perf") if x in r["layers"]) + (" (database not verified)" if r.get("unverified") else "")
     devs = {latest(c)["device"] for c in ex("PASS")}
@@ -417,8 +419,8 @@ def build(run, draft):
                   (11, 25, 32, 13, 19) if many else (12, 29, 45, 14), empty="No case has passed."))
     sec("Failed test cases")
     X.append(grid(["Case", "Title", "Expected", "Actual", "Bug"], [[c["id"], c["title"], trunc(latest(c)["expected"], 170), trunc(latest(c)["actual"], 200), ", ".join([latest(c)["bug"]] if isinstance(latest(c)["bug"], str) else latest(c)["bug"])] for c in ex("FAIL")], (12, 22, 28, 28, 10), empty="No case failed."))
-    sec("Partial, blocked and untested cases", "None of these count as passed.")
-    for s, t in (("PARTIAL", "Partially executed"), ("BLOCKED", "Blocked by missing access"), ("NOT_TESTED", "Not tested"), ("NA", "Not applicable")):
+    sec("Partial, blocked and untested cases", "None of these count as passed." + (" " + scope_note(L)["qualifier"].capitalize() + "." if scope_note(L) else ""))
+    for s, t in (("PARTIAL", "Partially executed"), ("BLOCKED", "Blocked by missing access"), ("NOT_TESTED", "Not tested")):
         cs = ex(s)
         if not cs:
             continue
@@ -426,8 +428,9 @@ def build(run, draft):
         groups = {}
         for c in cs:
             r = latest(c)
-            groups.setdefault((r.get("reason", "No reason recorded."), r.get("unblock", "")), []).append(c)
-        X.append(grid(["Cases", "Reason", "What is needed"], [[ranges(c["id"] for c in g) + (f"\n{g[0]['title']}" if len(g) == 1 else ""), k[0], k[1]] for k, g in groups.items()], (34, 40, 26)))
+            why = r.get("reason", "No reason recorded.") + (f" Tried: {r['tried']}" if r.get("tried") else "")
+            groups.setdefault((why, r.get("unblock") or (tips[c["id"]]["how"] if c["id"] in tips and s != "BLOCKED" else "")), []).append(c)
+        X.append(grid(["Cases", "Reason", "How to finish it"], [[ranges(c["id"] for c in g) + (f"\n{g[0]['title']}" if len(g) == 1 else ""), k[0], k[1]] for k, g in groups.items()], (34, 40, 26)))
 
     conf = sorted([b for b in L["bugs"] if b["confidence"] == "CONFIRMED"], key=lambda b: (RANK[b["severity"]], b["id"]))
     sec("Frontend defects", brk=True)
@@ -444,7 +447,7 @@ def build(run, draft):
     sec("API testing results")
     X.append(grid(["Endpoint", "Auth", "Status", "Time", "Validation", "Authorisation", "Result", "Notes"], [[f"{e['method']} {e['path']}", e["auth"], str(e["http_status"]), f"{e['ms']} ms" if e["ms"] != "" else "", e["validation"], e["authorization"],
                   (LABEL[e["status"]], STATUS_COL[e["status"]]), trunc(e["notes"], 160)] for e in L["endpoints"]], (22, 9, 9, 9, 12, 13, 12, 18), empty="No endpoint was exercised."))
-    dbc = [c for c in L["cases"] if "db" in c["needs"] and c["status"] != "NA"]
+    dbc = [c for c in L["cases"] if "db" in c["needs"] and c["status"] not in OUT]
     ver_db = [c for c in dbc if "db" in latest(c).get("layers", []) and c["status"] in ("PASS", "FAIL", "PARTIAL")]
     sec("Database validation results", f"Stored data was checked directly for {len(ver_db)} of {len(dbc)} cases that write or depend on it." + ("" if acc.get("db") else " The database was not readable in this audit, so storage is not verified."))
     if ver_db:
@@ -515,7 +518,7 @@ def build(run, draft):
     X += [Paragraph(f"{sc['score']} of 100", PS("sc", base, fontName="B", fontSize=26, leading=32, textColor=dcol)),
           P(f"{sc['coverage']}% of the weighted scope was executed. " + (f"The uncapped score is {sc['raw']}, {sc['cap']}." if sc["cap"] else "No cap applies.")),
           P("How it is computed: every applicable case and security check carries a weight (critical 5, high 3, medium 2, low 1). A pass earns the full weight, a partial result half, and anything failed, blocked or untested earns nothing. An open critical issue caps the score at 40, an open high-severity issue at 70. The score never overrides the release recommendation.", "soft"),
-          Spacer(1, 6), grid(["Category", "Status", "Executed", "Basis"], [[c["name"], (c["status"].capitalize(), STATUS_COL[c["status"]]), f"{c['run']} of {c['total']}" if c["total"] else "", trunc(c["why"], 260)] for c in (category_status(L, k) for k in CATEGORIES)], (22, 20, 11, 47))]
+          Spacer(1, 6), grid(["Category", "Status", "Executed", "Basis"], [[c["name"], (c["status"].capitalize(), STATUS_COL[c["status"]]), f"{c['run']} of {c['total']}" if c["total"] else "", trunc(c["why"], 260)] for c in (category_status(L, k) for k in CATEGORIES) if c["status"] != "NOT APPLICABLE"], (22, 20, 11, 47))]
     sec("Final release recommendation")
     b2 = Table([[Paragraph(T(dec["label"]), S["verdict"])]] + [[P(w, "body")] for w in dec["why"]], colWidths=[W])
     b2.setStyle(TableStyle([("LINEBEFORE", (0, 0), (0, -1), 5, dcol), ("BACKGROUND", (0, 0), (-1, -1), WASH), ("LEFTPADDING", (0, 0), (-1, -1), 14)]))
@@ -553,7 +556,7 @@ def build(run, draft):
     X.append(grid(["File", "SHA-256", "Supports"], [[p, h[:16], ", ".join(sorted(u))] for (p, h), u in sorted(idx.items())], (48, 20, 32), "small"))
 
     sec("Appendix: every test case")
-    X.append(grid(["Case", "Title", "Module", "Priority", "Result"], [[c["id"], c["title"], next(m["name"] for m in L["modules"] if m["key"] == c["module"]), c["priority"].capitalize(), (LABEL[c["status"]], STATUS_COL[c["status"]])] for c in L["cases"]], (12, 42, 20, 10, 16)))
+    X.append(grid(["Case", "Title", "Module", "Priority", "Result"], [[c["id"], c["title"], next(m["name"] for m in L["modules"] if m["key"] == c["module"]), c["priority"].capitalize(), (LABEL[c["status"]], STATUS_COL[c["status"]])] for c in L["cases"] if c["status"] not in OUT], (12, 42, 20, 10, 16)))
 
     doc = Doc(str(out), meta)
     doc.multiBuild(X, canvasmaker=numbered(meta))

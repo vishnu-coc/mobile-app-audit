@@ -7,6 +7,8 @@
   audit.py status [--json]                      counts, decision, what blocks release
   audit.py show ID                              one case, bug or check in full
   audit.py diff OLD_RUN [NEW_RUN]               what a new version fixed and what it broke
+  audit.py gaps                                 what is still open, and how to close each case
+  audit.py coverage lcov.info                   line coverage in total and for the weakest files
   audit.py validate                             honesty check; must pass before the report
 """
 import argparse, contextlib, hashlib, json, re, sys
@@ -17,6 +19,7 @@ from common import COMPILED, die, find_run, load_config, lock, now, redact, writ
 
 HERE = Path(__file__).resolve().parent.parent
 STATUSES = ["PASS", "FAIL", "PARTIAL", "BLOCKED", "NOT_TESTED", "NA"]
+OUT = {"NA", "EXCLUDED"}  # not part of this app, or taken out of scope by its owner
 SEVS = ["critical", "high", "medium", "low", "informational"]
 RANK = {s: i for i, s in enumerate(SEVS)}
 LAYERS = {"ui", "api", "db", "media", "log", "perf"}  # perf: timed in a profile or release build
@@ -82,6 +85,15 @@ def load_catalog(path):
 def new_case(cid, module, priority, layers, actors, title):
     return dict(id=cid, module=module, priority=priority, needs=layers, actors=actors, title=title,
                 status="NOT_TESTED", history=[])
+
+
+def howto():
+    out = {}
+    for line in (HERE / "assets" / "howto.psv").read_text(encoding="utf-8").splitlines():
+        p = [x.strip() for x in line.split("|", 2)]
+        if len(p) == 3 and not line.startswith("#"):
+            out[p[0]] = dict(needs=p[1], how=p[2])
+    return out
 
 
 # ---------- validation of incoming records ----------
@@ -158,6 +170,20 @@ def op_module_na(run, L, op):
                 raise Bad(f"{c['id']} was already executed, so the module is not N/A")
             c["status"] = "NA"
             c["history"].append(dict(at=now(), status="NA", reason=txt(op["reason"])))
+
+
+def op_exclude(run, L, op):
+    """The owner decided not to test something. It leaves the counts, and the report says so in one line."""
+    need(op, "reason", "decided_by")
+    ids = op.get("cases") or [c["id"] for c in L["cases"] if c["module"] == op.get("module")]
+    if not ids:
+        raise Bad("give cases (a list) or a module")
+    for i in ids:
+        c = get(L, "cases", i)
+        if c["status"] == "FAIL":
+            raise Bad(f"{i} failed. A failed case cannot be taken out of scope")
+        c["status"] = "EXCLUDED"
+        c["history"].append(dict(at=now(), status="EXCLUDED", reason=txt(op["reason"]), decided_by=txt(op["decided_by"])))
 
 
 def op_case(run, L, op):
@@ -238,6 +264,14 @@ def op_result(run, L, op):
             rec["bug"] = op["bug"]
     else:
         need(op, "reason")
+        tip = howto().get(c["id"], {"needs": "local", "how": "carry it out on the emulator"})
+        if st == "NOT_TESTED" and op.get("scope") != "user" and len(str(op.get("tried", ""))) < 15:
+            raise Bad(f"{c['id']}: 'not tried' is not a result. {tip['how']}. If it still cannot be done, add 'tried': what you did and what "
+                      "stopped you. If the user asked for a smaller test, add \"scope\": \"user\"")
+        if st == "BLOCKED" and tip["needs"] == "local" and len(str(op.get("tried", ""))) < 15:
+            raise Bad(f"{c['id']} can be tested with a local or staging server: {tip['how']}. If not in this project, add 'tried'")
+        if op.get("tried"):
+            rec["tried"] = txt(op["tried"])
         if st == "BLOCKED":
             need(op, "unblock")
             rec["unblock"] = txt(op["unblock"])
@@ -437,7 +471,7 @@ def category_status(L, cat):
         ran = [s for s in L["security"] if s["status"] in ("PASS", "FAIL")]
         st = {"NOT SECURE": "FAIL", "NOT VERIFIED": "NOT TESTED", "SECURE": "PASS"}.get(d, "PASS WITH WARNINGS")
         return dict(name=cat, status=st, run=len(ran), total=len([s for s in L["security"] if s["status"] != "NA"]), why=why)
-    cs = [c for c in cases_in(L, cat) if c["status"] != "NA"]
+    cs = [c for c in cases_in(L, cat) if c["status"] not in OUT]
     if not cs:
         return dict(name=cat, status="NOT APPLICABLE", run=0, total=0, why="The app has no such feature.")
     run = [c for c in cs if c["status"] in ("PASS", "FAIL", "PARTIAL")]
@@ -463,7 +497,7 @@ WEIGHT = {"critical": 5, "high": 3, "medium": 2, "low": 1}
 
 
 def score(L):
-    cs = [c for c in L["cases"] if c["status"] != "NA"]
+    cs = [c for c in L["cases"] if c["status"] not in OUT]
     pts = [(WEIGHT[c["priority"]], c["status"]) for c in cs] + \
           [(WEIGHT.get(SEC[s["id"]][2], 1), s["status"]) for s in L["security"] if s["status"] != "NA"]
     tot = sum(w for w, _ in pts) or 1
@@ -479,13 +513,24 @@ def score(L):
                 cap=why if raw > cap else "")
 
 
+def scope_note(L):
+    names = {m["key"]: m["name"] for m in L["modules"]}
+    out = [c for c in L["cases"] if c["status"] == "EXCLUDED"]
+    if not out:
+        return {}
+    whole = [k for k in dict.fromkeys(c["module"] for c in out) if all(c["status"] in OUT for c in L["cases"] if c["module"] == k)]
+    parts = [names[k].lower() for k in whole] + [c["id"] for c in out if c["module"] not in whole]
+    return dict(qualifier="not covered, by the owner's choice: " + ", ".join(parts[:8]) + (f" and {len(parts) - 8} more" if len(parts) > 8 else ""))
+
+
 def decision(L):
     crit_b, high_b = open_bugs(L, "critical"), [b for b in open_bugs(L, "high") if b["severity"] == "high"]
     listed = {b["id"] for b in open_bugs(L, "high")}  # a failed check is named through its bug, not twice
     sf = [s for s in L["security"] if s["status"] == "FAIL"]
     crit_s = [s for s in sf if s["severity"] == "critical" and s.get("bug") not in listed]
     high_s = [s for s in sf if s["severity"] == "high" and s.get("bug") not in listed]
-    live = [c for c in L["cases"] if c["status"] != "NA"]
+    live = [c for c in L["cases"] if c["status"] not in OUT]
+    left_out = [c for c in L["cases"] if c["status"] == "EXCLUDED" and RANK[c["priority"]] <= 1]
     crit_fail = [c for c in live if c["priority"] == "critical" and c["status"] == "FAIL"]
     crit_un = [c for c in live if c["priority"] == "critical" and c["status"] not in ("PASS", "FAIL")]
     sec_un = [s for s in L["security"] if s["status"] == "NOT_VERIFIED" and SEC[s["id"]][2] == "critical"]
@@ -516,12 +561,14 @@ def decision(L):
                          "so readiness cannot be claimed."] + why)
     if med or rest or sf or any(s["status"] == "NOT_VERIFIED" for s in L["security"]) or open_bugs(L, "low"):
         why.append(f"{len(med)} medium bug(s) open, {len(rest)} non-critical case(s) without a PASS.")
-        return dict(code=2, label="PRODUCTION READY WITH MINOR FIXES", why=why)
+        return dict(code=2, label="PRODUCTION READY WITH MINOR FIXES", why=why, **scope_note(L))
+    if left_out:
+        return dict(code=2, label="PRODUCTION READY WITH MINOR FIXES", why=["Everything in scope passed. " + scope_note(L)["qualifier"].capitalize() + "."], **scope_note(L))
     return dict(code=1, label="PRODUCTION READY", why=["Every applicable case and security check passed with evidence."])
 
 
 def counts(L):
-    live = [c for c in L["cases"] if c["status"] != "NA"]
+    live = [c for c in L["cases"] if c["status"] not in OUT]
     d = {s: sum(c["status"] == s for c in L["cases"]) for s in STATUSES}
     b = {s: sum(x["severity"] == s for x in open_bugs(L)) for s in SEVS}
     return dict(total=len(live), **d, bugs=b,
@@ -553,6 +600,10 @@ def problems(run, L):
     if skipped:
         err.append(f"{len(skipped)} case(s) have no result and no reason: {', '.join(skipped[:15])}"
                    + (" ..." if len(skipped) > 15 else "") + ". Run them, or record BLOCKED / NOT_TESTED with a reason")
+    tips = howto()
+    lazy = [c["id"] for c in L["cases"] if c["status"] == "PARTIAL" and tips.get(c["id"], {}).get("needs") == "local"]
+    if lazy:
+        warn.append(f"{len(lazy)} partly checked case(s) can be finished on this computer, see 'audit.py gaps': {', '.join(lazy[:12])}")
     sec = [s["id"] for s in L["security"] if s["status"] == "NOT_VERIFIED" and not s.get("reason")]
     if sec:
         err.append(f"security checks without a result or a reason: {', '.join(sec)}")
@@ -635,7 +686,7 @@ def cmd_apply(a):
 def line(L):
     c = counts(L)
     print(f"cases {c['total']}: {c['PASS']} pass, {c['FAIL']} fail, {c['PARTIAL']} partial, {c['BLOCKED']} blocked, "
-          f"{c['NOT_TESTED']} not tested | N/A {c['NA']} | open bugs " +
+          f"{c['NOT_TESTED']} not tested | not in this app {c['NA']} | open bugs " +
           " ".join(f"{k}:{v}" for k, v in c["bugs"].items() if v or k in SEVS[:2]))
 
 
@@ -646,8 +697,11 @@ def cmd_next(a):
     order = {m["key"]: i for i, m in enumerate(L["modules"])}
     todo.sort(key=lambda c: (order[c["module"]], RANK[c["priority"]]) if a.module else
               (RANK[c["priority"]], order[c["module"]]))
+    tips = howto()
     for c in todo[:a.n]:
         print(f"{c['id']:<10} {c['priority']:<8} verify:{'+'.join(c['needs']):<13} actors:{c['actors']}  {c['title']}")
+        if c["id"] in tips:
+            print(f"{'':<11}how: {tips[c['id']]['how']}")
     print(f"-- {len(todo)} case(s) without a result")
     if not todo:
         s = [x["id"] for x in L["security"] if not x["history"]]
@@ -679,6 +733,37 @@ def cmd_show(a):
             if x["id"] == a.id:
                 return print(json.dumps(x, indent=1, ensure_ascii=False))
     die(f"unknown id {a.id}")
+
+
+def cmd_gaps(a):
+    L, tips = json.loads((find_run(a.run) / "ledger.json").read_text(encoding="utf-8")), howto()
+    order = {"local": "You can close these now", "phone": "Need a physical phone for a full result", "service": "Need an outside account"}
+    todo = {k: [] for k in order}
+    for c in sorted(L["cases"], key=lambda c: RANK[c["priority"]]):
+        if c["status"] in ("NOT_TESTED", "PARTIAL", "BLOCKED"):
+            t = tips.get(c["id"], dict(needs="local", how="carry it out on the emulator"))
+            tried = c["history"] and c["history"][-1].get("tried")
+            if not (t["needs"] == "phone" and c["status"] == "PARTIAL"):
+                todo[t["needs"]].append(f"  {c['id']:<10} {c['priority']:<8} {c['status']:<10} {c['title']}\n{'':<13}{t['how']}" + (f"\n{'':<13}tried: {tried}" if tried else ""))
+    for k, title in order.items():
+        print(f"{title}: {len(todo[k])}")
+        for x in todo[k]:
+            print(x)
+
+
+def cmd_coverage(a):
+    files, cur = {}, None
+    for l in Path(a.file).read_text(encoding="utf-8", errors="replace").splitlines():
+        if l.startswith("SF:"):
+            cur = l[3:]
+        elif l.startswith("DA:") and not re.search(r"\.(g|freezed|gr|config|mocks)\.dart$|/l10n/|/generated/", cur or ""):
+            files.setdefault(cur, []).append(int(l[3:].split(",")[1]) > 0)
+    tot = [h for v in files.values() for h in v]
+    if not tot:
+        die("no coverage data in this file")
+    print(f"{100 * sum(tot) / len(tot):.1f}% of {len(tot)} lines in {len(files)} files (generated code left out)")
+    for f, v in sorted(files.items(), key=lambda x: (sum(x[1]) / len(x[1]), -len(x[1])))[:15]:
+        print(f"{100 * sum(v) / len(v):5.0f}%  {len(v):>5} lines  {f}")
 
 
 def cmd_diff(a):
@@ -719,6 +804,8 @@ def main():
     s = sub.add_parser("status"); s.add_argument("--json", action="store_true")
     s = sub.add_parser("show"); s.add_argument("id")
     s = sub.add_parser("diff"); s.add_argument("old"); s.add_argument("new", nargs="?")
+    s = sub.add_parser("coverage"); s.add_argument("file")
+    sub.add_parser("gaps")
     sub.add_parser("validate")
     for n, q in sub.choices.items():
         if n != "init":

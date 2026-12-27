@@ -1,0 +1,76 @@
+# How to close cases that are often left open. Format: case | what it needs | how
+#   what it needs: local   = an emulator, a local or staging server and the tools here are enough
+#                  phone   = a physical phone is needed for a full PASS
+#                  service = an outside account is needed (SMS provider, store, Firebase)
+LIFE-03 | local | device.py splash LIFE-03 takes pictures during a cold start
+LIFE-04 | local | net_lab.py rule "*" delay=4000, cold start, take a picture
+LIFE-11 | local | build twice from the same source with --build-number 1 and 2; install the first, sign in, device.py install NEW.apk --upgrade prints both versions
+AUTH-03 | service | a real SMS or e-mail provider on staging and a test inbox
+AUTH-06 | local | shorten the code lifetime in the local server's settings, or move expires_at of your own test code into the past, then enter it
+AUTH-07 | local | net_lab.py mark, tap Resend, net_lab.py log: one request, the old code refused, the new one accepted
+AUTH-09 | local | register the same test number or address twice in the app and count the rows
+AUTH-12 | local | net_lab.py rule "*" status=401, then use the app: it must go to sign-in without a crash or loop
+AUTH-13 | local | net_lab.py rule "GET /ANY_PATH" status=401 times=1: the log must show one refresh and a repeated request, with the user still signed in
+ONB-06 | local | finish the whole set-up with a new test account, then read every saved field from the API
+ONB-10 | local | go forward three steps, back three, and compare the answers
+ONB-13 | local | finish the whole set-up with a new test account, then compare every field in the API or database with what was entered
+PROF-07 | local | change a field, leave without saving, reopen; net_lab.py log must show no write
+PROF-09 | local | send blank, too long and wrong values with the form and with api_probe.py
+FEED-01 | local | seed at least three pages of items first
+CHAT-11 | local | device.py net offline, send, look for a pending mark
+NOTIF-01 | local | allow notifications, then check the token request with net_lab.py log and the saved row
+NOTIF-02 | service | a Firebase service account on the server
+NOTIF-04 | service | a Firebase service account on the server
+NOTIF-05 | local | clear the app data, refuse the question, and check that the app explains and still works
+NOTIF-06 | service | a Firebase service account on the server
+NOTIF-07 | service | a Firebase service account on the server
+NOTIF-08 | service | a Firebase service account on the server; end the app with device.py kill, never with stop
+NOTIF-09 | service | a Firebase service account on the server
+NOTIF-10 | service | a Firebase service account on the server
+PAY-01 | service | RevenueCat test or sandbox key
+PAY-02 | service | RevenueCat sandbox key, Play internal test track, licence tester account
+PAY-03 | service | RevenueCat sandbox key, Play internal test track, licence tester account
+PAY-04 | service | RevenueCat sandbox key, Play internal test track, licence tester account
+PAY-05 | service | RevenueCat sandbox key, Play internal test track, licence tester account
+PAY-06 | service | RevenueCat sandbox key, Play internal test track, licence tester account
+PAY-07 | service | RevenueCat sandbox key, Play internal test track, licence tester account
+PAY-08 | service | RevenueCat sandbox key, Play internal test track, licence tester account
+PAY-09 | local | give a test account an expired entitlement on the test server and open a premium screen
+PAY-10 | service | RevenueCat sandbox key and its webhook on staging
+PAY-11 | local | give a test account a valid entitlement on the test server and open each premium screen
+PAY-12 | local | api_probe.py on every premium endpoint with a free account
+SET-03 | local | if the app has no privacy settings, record NA with that reason
+SET-04 | local | create a throwaway account, delete it in the app, try to sign in again, look for what remains
+MEDIA-01 | local | device.py gallery photo.jpg, then choose it in the app's picker with Playwright by text or description
+MEDIA-02 | local | refuse, then allow, camera and photo access; the emulator has a virtual camera
+MEDIA-03 | local | device.py gallery with a 30 MB picture and a renamed text file; read the message in the app
+MEDIA-04 | local | net_lab.py rule "POST /UPLOAD_PATH" cut, or device.py net offline during the upload
+OFFLINE-03 | local | open the same record in two sessions, change both offline, reconnect, compare
+UI-05 | local | net_lab.py rule "*" delay=4000 and a picture of each main screen
+UI-07 | local | net_lab.py rule "*" status=500 and a picture of each main screen
+UI-10 | local | device.py record during the animation, and flutter_perf.mjs record
+UI-16 | local | flutter_perf.mjs rebuilds in the debug build
+UI-17 | local | flutter_perf.mjs leak --times 8
+UI-18 | local | net_lab.py log or flutter_http.mjs read after opening each screen once
+UI-19 | local | net_lab.py rule "/IMAGE_PATH" status=404: a placeholder must show
+UI-20 | local | net_lab.py rule "GET /ANY_PATH" hang: a message must appear within the app's own time limit
+API-01 | local | list the endpoints in the app's API client and call each; purchases and pushes with test values
+API-02 | local | compare response_fields in each probe file with the app model's fromJson, field by field
+API-03 | local | net_lab.py rule "GET /ANY_PATH" null=FIELD and drop=FIELD for the fields the app reads
+API-09 | local | switch on the query log, then compare the query count for 5 and for 50 items
+DB-04 | local | on the local server only: make the second write of a pair fail (a value that breaks a constraint), then check that the first was undone
+DB-05 | local | seed about 10,000 rows, then EXPLAIN the frequent queries
+PERF-01 | phone | device.py perf with the profile build
+PERF-02 | phone | flutter_perf.mjs record while opening the screen, profile build
+PERF-04 | local | seed real pictures, scroll twice; the second time must need no download (net_lab.py log)
+PERF-05 | local | flutter_perf.mjs leak --times 30 over a normal round through the app
+PERF-07 | phone | an hour of normal use, then adb shell dumpsys batterystats
+PERF-08 | local | net_lab.py mark, one normal session, net_lab.py log gives the total
+PERF-10 | phone | flutter_perf.mjs overlay and record, profile build
+PERF-11 | phone | seed at least 200 items, then flutter_perf.mjs record with device.py scroll
+PERF-12 | local | net_lab.py rule "*" kbps=50. The emulator's own network setting does not slow a server on the same computer
+PERF-13 | local | device.py lowmem on the main screens, then go on using the app
+PERF-15 | phone | flutter_perf.mjs record during the animation, profile build
+AUTO-03 | local | write one integration test for the main journey if the project has none, and run it
+AUTO-04 | local | run the backend's own test command
+AUTO-05 | local | flutter test --coverage, then audit.py coverage coverage/lcov.info

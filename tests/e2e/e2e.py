@@ -72,6 +72,7 @@ def flutter_run(mode):
     print(Path(log.name).read_text()[-2500:])
     assert vm.is_file(), f"flutter run --{mode} gave no VM service address"
     time.sleep(6)
+    py("device.py", "ready", ok=False)
     return p
 
 
@@ -93,8 +94,11 @@ def steps(name, items):
 backend = subprocess.Popen([sys.executable, str(ROOT / "tests" / "demo_backend.py"), "8099"])
 (APP / "audit.config.json").write_text(json.dumps(dict(app_name="Demo app (end-to-end test)", app_id="com.example.demo_pair", environment="local demo", api_base="http://127.0.0.1:8099/api", test_hosts=["127.0.0.1"],
     login=dict(path="/auth/login2", body=dict(email="{email}", password="{password}"), token_field="data.accessToken"), accounts=dict(A=dict(email_env="TEST_A_EMAIL", password_env="TEST_A_PASSWORD")))))
+sh("adb", "-s", SERIAL, "shell", "settings put global hide_error_dialogs 1")
+sh("adb", "-s", SERIAL, "shell", "wm size 720x1600; wm density 280")   # a software-drawn emulator needs a small screen
 py("audit.py", "init", "--config", "audit.config.json")
 RUN = APP / "audit_output" / (APP / "audit_output" / "LATEST").read_text()
+lab = subprocess.Popen([sys.executable, str(S / "net_lab.py"), "serve", "--to", "http://127.0.0.1:8099", "--run", str(RUN)])
 VM = ["--vm", RUN / ".vm"]
 LOGIN = [{"fill": {"id": "email_field"}, "value": "$env:TEST_A_EMAIL", "timeout": 30000}, {"fill": {"id": "password_field"}, "value": "$env:TEST_A_PASSWORD"}, {"tap": {"id": "login_button"}},
          {"expect": "Items", "timeout": 20000}, {"expect": {"label": "Item 1"}}, {"shot": "AUTH-10-items"}]
@@ -104,7 +108,8 @@ app = dict(p=None)
 @step("preflight and device info")
 def _():
     has(py("preflight.py", "."), "flutter", "native_ui=yes")
-    has(py("device.py", "info"), '"api"')
+    has(py("device.py", "info"), '"api"', '"google_play": false')
+    py("device.py", "ready")
     look()
 
 
@@ -118,6 +123,17 @@ def _():
 def _():
     look()
     has(py("device.py", "dump", "login"), "email_field", "password_field", "login_button")
+
+
+@step("the network lab brings server errors to the app")
+def _():
+    py("net_lab.py", "mark")
+    py("net_lab.py", "rule", "POST /auth/login2", "status=500")
+    try:
+        sh(*steps("UI-07", LOGIN[:3] + [{"expect": "Could not sign in"}, {"shot": "UI-07-error"}]))
+        has(py("net_lab.py", "log", "UI-07"), "500", "/auth/login2")
+    finally:
+        py("net_lab.py", "clear")
 
 
 @step("login through Playwright, with its API calls")
@@ -208,6 +224,10 @@ def _():
     py("device.py", "lowmem")
     py("device.py", "record", "clip", "--seconds", "4")
     py("device.py", "logs-stop", "LIFE")
+    py("device.py", "splash", "LIFE-03")
+    from PIL import Image
+    Image.new("RGB", (900, 600), "#3377aa").save(APP / "photo.jpg")
+    has(py("device.py", "gallery", "photo.jpg"), "in the gallery")
     has(py("device.py", "perf", "PERF-01"), '"build": "profile or release"', "Cold start, median")
 
 
@@ -246,7 +266,7 @@ def _():
                 layer="frontend", fix="Keep the timer in a field and cancel it in dispose", files=["lib/main.dart"], evidence=[find("perf", "UI-17*.json")]),
            ev(case="UI-17", status="FAIL", bug="@last", steps=["Open and close five times"], expected="No growth", actual="Grows by one screen each time", layers=["log"], evidence=[find("perf", "UI-17*.json")])]
     done = {o.get("case") for o in ops}
-    ops += [dict(op="result", case=c["id"], status="NOT_TESTED", reason="Outside this end-to-end test.") for c in L["cases"] if c["id"] not in done]
+    ops += [dict(op="result", case=c["id"], status="NOT_TESTED", reason="Outside this end-to-end test.", scope="user") for c in L["cases"] if c["id"] not in done]
     ops += [dict(op="security", id=s["id"], status="NOT_VERIFIED", reason="Outside this end-to-end test.") for s in L["security"]]
     (APP / "batch.json").write_text(json.dumps(ops))
     py("audit.py", "apply", "batch.json")
@@ -255,6 +275,7 @@ def _():
 
 stop(app["p"])
 backend.kill()
+lab.kill()
 print("\n\nRESULT")
 for t, good, why in results:
     print(f"{'ok  ' if good else 'FAIL'} {t}" + (f"   {why}" if why else ""))

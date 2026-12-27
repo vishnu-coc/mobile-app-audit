@@ -1,5 +1,5 @@
 """Tests of the audit tools. Run: python -m unittest discover -s tests -v   (needs reportlab, pillow, pypdf, Node 22+)"""
-import copy, csv, json, os, shutil, socket, subprocess, sys, tempfile, time, unittest, urllib.request, zipfile
+import copy, csv, json, os, shutil, socket, subprocess, sys, tempfile, time, unittest, urllib.error, urllib.request, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -93,7 +93,7 @@ class Base(unittest.TestCase):
         """Gives every open case a reason, so that a final report may be built."""
         L = self.ledger()
         ops = [dict(op="env", app_version="1.0", build="1", device=DEV, os="Android 16"), dict(op="inventory", module="AUTH", feature="Login", source="lib/")]
-        ops += [dict(op="result", case=c["id"], status="NOT_TESTED", reason="outside this test") for c in L["cases"] if not c["history"]]
+        ops += [dict(op="result", case=c["id"], status="NOT_TESTED", reason="outside this test", scope="user") for c in L["cases"] if not c["history"]]
         ops += [dict(op="security", id=s["id"], status="NOT_VERIFIED", reason="outside this test") for s in L["security"] if not s["history"]]
         self.accept(*ops)
 
@@ -111,7 +111,7 @@ class Honesty(Base):
         self.refuse("needs 2 devices", self.result("CHAT-03", "PASS", [s], base))
         self.refuse("missing bug", self.result("AUTH-10", "FAIL", [s], base))
         self.refuse("inside the run folder", self.result("AUTH-10", "PASS", [str(S / "audit.py")], base))
-        self.refuse("missing unblock", dict(op="result", case="AUTH-10", status="BLOCKED", reason="no inbox"))
+        self.refuse("missing unblock", dict(op="result", case="AUTH-03", status="BLOCKED", reason="no inbox"))
         self.refuse("needs evidence", self.bug())
         self.refuse("can only PASS through", dict(op="security", id="SEC-007", status="PASS", method="code_review", test="t", expected="e", actual="a", evidence=[s], regression="r"))
         self.refuse("give the reason", dict(op="module_na", module="CALL", reason="none"))
@@ -158,6 +158,33 @@ class Honesty(Base):
         self.assertIn("NAME of an environment variable", self.tool("audit.py", "init", "--config", "bad.json").stderr)
 
 
+    def test_not_tried_is_no_reason(self):
+        no = dict(op="result", case="UI-20", status="NOT_TESTED", reason="Not tried.")
+        self.refuse("net_lab.py rule", no)
+        self.refuse("can be tested with a local", dict(op="result", case="UI-20", status="BLOCKED", reason="r", unblock="u"))
+        self.accept(dict(no, tried="Ran the lab with hang; the app pins its own server address"), dict(op="result", case="PAY-03", status="BLOCKED", reason="no store account", unblock="a licence tester"))
+        out = self.ok("audit.py", "gaps")
+        self.assertLess(out.index("You can close these now"), out.index("PAY-03"))
+
+    def test_absent_and_excluded_features(self):
+        from pypdf import PdfReader
+        why = "Searched routes, packages and screens: the app has no such feature."
+        self.accept(dict(op="module_na", module="CALL", reason=why), dict(op="module_na", module="CHAT", reason=why), dict(op="module_na", module="NOTIF", reason=why),
+                    dict(op="result", case="PERF-09", status="NA", reason=why), dict(op="result", case="API-10", status="NA", reason=why),
+                    dict(op="exclude", module="PAY", reason="tested by the store team", decided_by="owner, in chat"))
+        self.complete()
+        self.ok("build_report.py")
+        text = " ".join("\n".join(p.extract_text() for p in PdfReader(str(self.run_dir / "Mobile_App_Production_Readiness_Audit_Report.pdf")).pages).split())
+        for gone in ("Chat", "CHAT-", "CALL-", "calling", "Audio/video", "real-time", "Not applicable", "PERF-09", "PAY-0"):
+            self.assertNotIn(gone, text)
+        self.assertIn("by the owner's choice: subscription and payments", text)
+
+    def test_howto_matches_the_catalogue(self):
+        ids = {c["id"] for c in audit.load_catalog(S.parent / "assets" / "catalog.psv")[1]}
+        self.assertEqual(set(audit.howto()) - ids, set())
+        self.assertLessEqual({t["needs"] for t in audit.howto().values()}, {"local", "phone", "service"})
+
+
 class Decision(Base):
     def code(self, change):
         x = self.ledger()
@@ -175,7 +202,7 @@ class Decision(Base):
         for want, name, change in [(1, "all pass", lambda x: None), (2, "low bug", b("low")), (2, "medium bug", b("medium")), (3, "high bug", b("high")), (4, "critical bug", b("critical")),
                                    (1, "critical, retested", b("critical", st="VERIFIED_FIXED")), (4, "critical, fix not retested", b("critical", st="FIXED_UNVERIFIED")),
                                    (4, "critical, accepted", b("critical", st="ACCEPTED_RISK")), (3, "critical suspicion", b("critical", "SUSPECTED")),
-                                   (3, "critical case blocked", case("CALL-09", "BLOCKED")), (2, "medium case untested", case("UI-13", "NOT_TESTED")), (3, "RLS unverified", sec("SEC-004", "NOT_VERIFIED"))]:
+                                   (3, "critical case blocked", case("CALL-09", "BLOCKED")), (2, "medium case untested", case("UI-13", "NOT_TESTED")), (3, "RLS unverified", sec("SEC-004", "NOT_VERIFIED")), (2, "critical case excluded", case("PAY-03", "EXCLUDED"))]:
             with self.subTest(name):
                 self.assertEqual(self.code(change), want)
 
@@ -224,6 +251,64 @@ class ApiAndSecrets(Base):
             self.assertIn("REDACTED", common.redact(t), t)
         for t in ("token_count: 512", "otp_length = 6", "GET /api/tokens 200", "Password field is empty"):
             self.assertEqual(common.redact(t), t)
+
+
+
+class NetLab(Base):
+    """The proxy that lets a server hang, answer slowly or leave fields out."""
+
+    def setUp(self):
+        super().setUp()
+        self.lab = port()
+        p = subprocess.Popen([sys.executable, str(S / "net_lab.py"), "serve", "--to", f"http://127.0.0.1:{self.port}", "--listen", str(self.lab), "--run", str(self.run_dir)], env=ENV, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close()))
+        self.assertIn("listening", p.stdout.readline())
+
+    def get(self, path="/api/me", timeout=8, method="GET", data=None):
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        t = time.time()
+        try:
+            r = op.open(urllib.request.Request(f"http://127.0.0.1:{self.lab}{path}", data=data, method=method, headers={"Authorization": "Bearer tok-bbbb-1111-2222"}), timeout=timeout)
+            return r.status, r.read(), time.time() - t
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), time.time() - t
+        except Exception as e:
+            return type(e).__name__, b"", time.time() - t
+
+    def rule(self, *a):
+        self.ok("net_lab.py", "rule", *a, "--listen", self.lab)
+
+    def test_all_faults(self):
+        self.assertEqual(json.loads(self.get()[1])["id"], "b")
+        self.rule("GET /api/me", "status=401", "times=1")
+        self.assertEqual([self.get()[0], self.get()[0]], [401, 200])
+        self.rule("/api/me", "drop=email")
+        self.assertNotIn("email", json.loads(self.get()[1]))
+        self.ok("net_lab.py", "clear", "--listen", self.lab)
+        self.rule("GET /api/me", "null=email")
+        self.assertIsNone(json.loads(self.get()[1])["email"])
+        self.ok("net_lab.py", "clear", "--listen", self.lab)
+        self.rule("*", "delay=1200")
+        self.assertGreater(self.get()[2], 1.1)
+        self.ok("net_lab.py", "clear", "--listen", self.lab)
+        self.rule("GET /api/items", "kbps=80")
+        self.assertGreater(self.get("/api/items", 30)[2], 1.0)
+        self.rule("GET /api/me", "hang")
+        self.assertNotIn(self.get(timeout=1.5)[0], (200, 502))
+        self.ok("net_lab.py", "clear", "--listen", self.lab)
+        self.rule("GET /api/me", "cut")
+        self.assertNotEqual(self.get()[0], 200)
+        self.ok("net_lab.py", "clear", "--listen", self.lab)
+        self.assertEqual(self.get("/api/bookings", method="POST", data=b'{"slot": "x"}')[0], 201)
+        out = self.ok("net_lab.py", "log", "UI-20", "--bodies", "--listen", self.lab)
+        self.assertIn("no answer", out)
+        saved = (self.run_dir / "evidence/api/UI-20.net.json").read_text()
+        self.assertNotIn("tok-bbbb", saved)
+        self.assertNotIn("ben@", saved)
+
+    def test_wrong_use(self):
+        self.assertIn("unknown action", self.tool("net_lab.py", "rule", "/x", "explode").stderr)
+        self.assertIn("not listed under test_hosts", self.tool("net_lab.py", "serve", "--to", "https://api.other.example").stderr)
 
 
 @unittest.skipIf(os.name == "nt", "the stand-in adb is a script")
@@ -303,7 +388,8 @@ class Report(Base):
         md = (self.run_dir / "DEVELOPER_FIX_LIST.md").read_text(encoding="utf-8")
         for want in ("## [ ] BUG-001", "`lib/a.dart:10`", "BOOK-05 passes", "**Reproduce**"):
             self.assertIn(want, md)
-        rows = list(csv.DictReader(open(self.run_dir / "bugs.csv", encoding="utf-8-sig")))
+        with open(self.run_dir / "bugs.csv", encoding="utf-8-sig") as f:
+            rows = list(csv.DictReader(f))
         self.assertEqual((len(rows), rows[0]["fix"]), (1, "'=cmd()"))
         self.assertFalse(json.loads((self.run_dir / "audit_summary.json").read_text())["ready"])
         for f in (x for x in self.run_dir.iterdir() if x.is_file()):
