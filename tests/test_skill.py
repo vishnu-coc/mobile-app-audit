@@ -369,6 +369,9 @@ class Performance(Base):
         self.complete()
         self.ok("build_report.py")
 
+    def test_a_healthy_screen_is_not_called_a_leak(self):
+        self.assertIn("no steady growth", self.app(MODE="debug")("leak", "--name", "ok", "--times", "5").stdout)
+
     def test_debug_build(self):
         dbg = self.app(MODE="debug", LEAK="1")
         self.assertIn("debug build", dbg("record", "--name", "x").stderr)

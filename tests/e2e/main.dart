@@ -79,7 +79,11 @@ class _ItemsScreenState extends State<ItemsScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Items')),
+        appBar: AppBar(title: const Text('Items'), actions: [
+          Semantics(
+              identifier: 'help_button',
+              child: IconButton(icon: const Icon(Icons.help), tooltip: 'Help', onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HelpScreen())))),
+        ]),
         body: NotificationListener<ScrollUpdateNotification>(
           onNotification: (n) {
             setState(() => offset = n.metrics.pixels.toInt()); // planted: rebuilds the whole screen on every scroll step
@@ -100,6 +104,31 @@ class ItemTile extends StatelessWidget {
         leading: const Icon(Icons.star),
         onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DetailScreen(title: title))),
       );
+}
+
+class HelpScreen extends StatefulWidget {
+  const HelpScreen({super.key});
+  @override
+  State<HelpScreen> createState() => _HelpScreenState();
+}
+
+class _HelpScreenState extends State<HelpScreen> {
+  late final Timer timer = Timer.periodic(const Duration(seconds: 1), (_) {});
+
+  @override
+  void initState() {
+    super.initState();
+    timer.isActive;
+  }
+
+  @override
+  void dispose() {
+    timer.cancel(); // the healthy counterpart of DetailScreen
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(appBar: AppBar(title: const Text('Help')), body: const Center(child: Text('Help page')));
 }
 
 class DetailScreen extends StatefulWidget {

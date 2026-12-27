@@ -177,6 +177,11 @@ def _():
     has(js("flutter_perf.mjs", "leak", *VM, "--run", RUN, "--name", "UI-17", "--times", "5", "--", *steps("OC", [{"tap": "Item 1"}, {"expect": "Detail page"}, {"press": "Back"}, {"expect": "Items"}])), "_DetailScreenState", "looks like a leak")
 
 
+@step("a healthy screen is not called a leak")
+def _():
+    has(js("flutter_perf.mjs", "leak", *VM, "--run", RUN, "--name", "UI-17-ok", "--times", "5", "--", *steps("OK", [{"tap": "Help"}, {"expect": "Help page"}, {"press": "Back"}, {"expect": "Items"}])), "no steady growth")
+
+
 @step("speed is not measured in a debug build")
 def _():
     has(js("flutter_perf.mjs", "record", *VM, "--run", RUN, "--name", "x", "--", "true", ok=False), "debug build")
@@ -263,8 +268,8 @@ def _():
            ev(case="AUTH-10", status="PASS", steps=["Type the test account", "Tap Continue"], expected="Items opens, login returns 200", actual="Items opened, POST /auth/login2 returned 200", layers=["ui", "api"], evidence=[find("screens", "AUTH-10-items*.png"), find("api", "AUTH-10*.json")]),
            ev(case="PERF-11", status="PARTIAL", reason="Measured on an emulator only.", steps=["8 flings, 3 runs, profile build"], expected="1 percent janky frames or fewer", actual="See the performance table", layers=["ui", "perf"], evidence=["evidence/perf/PERF-11.frames.json", find("screens", "PERF-10-overlay*.png")]),
            dict(op="bug", title="Detail screen is never released", severity="medium", module="UI", screen="DetailScreen", device=dev, steps=["Open and close an item five times"], expected="The screen is freed", actual="One more _DetailScreenState stays in memory each time", root_cause="The periodic timer is never cancelled",
-                layer="frontend", fix="Keep the timer in a field and cancel it in dispose", files=["lib/main.dart"], evidence=[find("perf", "UI-17*.json")]),
-           ev(case="UI-17", status="FAIL", bug="@last", steps=["Open and close five times"], expected="No growth", actual="Grows by one screen each time", layers=["log"], evidence=[find("perf", "UI-17*.json")])]
+                layer="frontend", fix="Keep the timer in a field and cancel it in dispose", files=["lib/main.dart"], evidence=[find("perf", "UI-17.leak.json")]),
+           ev(case="UI-17", status="FAIL", bug="@last", steps=["Open and close five times"], expected="No growth", actual="Grows by one screen each time", layers=["log"], evidence=[find("perf", "UI-17.leak.json")])]
     done = {o.get("case") for o in ops}
     ops += [dict(op="result", case=c["id"], status="NOT_TESTED", reason="Outside this end-to-end test.", scope="user") for c in L["cases"] if c["id"] not in done]
     ops += [dict(op="security", id=s["id"], status="NOT_VERIFIED", reason="Outside this end-to-end test.") for s in L["security"]]

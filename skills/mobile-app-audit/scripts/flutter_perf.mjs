@@ -118,7 +118,8 @@ export async function leak(vm, { cmd, times = 8, interact = run }) {
     heap.push(r1(last.memoryUsage.heapUsage / 1048576)); ext.push(r1((last.memoryUsage.externalUsage ?? 0) / 1048576));
   }
   const was = new Map(first.members.map(m => [key(m), m.instancesCurrent])), rounds = times - 1;
-  const grew = last.members.map(m => ({ class: key(m), before: was.get(key(m)) ?? 0, after: m.instancesCurrent })).map(m => ({ ...m, perRound: r1((m.after - m.before) / rounds) })).filter(m => m.perRound >= 0.9 && !/\(dart:/.test(m.class)).sort((a, b) => b.perRound - a.perRound);
+  const grew = last.members.map(m => ({ class: key(m), before: was.get(key(m)) ?? 0, after: m.instancesCurrent })).map(m => ({ ...m, perRound: r1((m.after - m.before) / rounds) })).filter(m => m.perRound >= 0.9 && /\((package|file):/.test(m.class))   // the Dart VM's own objects grow while code warms up
+    .sort((a, b) => b.perRound - a.perRound);
   const app = grew.filter(m => !/package:flutter\//.test(m.class)), growth = r1(heap.at(-1) - heap[1]), ups = heap.slice(2).filter((h, i) => h > heap[i + 1]).length;
   const suspected = app.some(m => Math.abs(m.perRound - Math.round(m.perRound)) < 0.15) || (ups / rounds >= 0.8 && growth > Math.max(1, heap[1] * 0.05));
   return { rounds: times, heapMb: heap, externalMb: ext, growthMb: growth, suspected, appClassesGrowing: app.slice(0, 20), flutterClassesGrowing: grew.filter(m => /package:flutter\//.test(m.class)).slice(0, 10) };
