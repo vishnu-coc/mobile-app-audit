@@ -106,6 +106,25 @@ def scan_log(path, pkg=""):
     return len(lines), hits
 
 
+def front():
+    """The window in front. A system "isn't responding" dialog there explains most puzzling failures."""
+    m = re.search(r"mCurrentFocus=Window\{\S+ \S+ (.+?)\}", sh("dumpsys window", ok=True))
+    return m[1] if m else "unknown"
+
+
+def ui_tree():
+    """uiautomator needs a quiet screen, so an animation or a slow emulator can make it fail at first."""
+    said = ""
+    for _ in range(4):
+        sh("rm -f /sdcard/audit_ui.xml", ok=True)
+        said = sh("uiautomator dump /sdcard/audit_ui.xml 2>&1", ok=True).strip()
+        xml = sh("cat /sdcard/audit_ui.xml", ok=True)
+        if xml.lstrip().startswith("<?xml"):
+            return ET.fromstring(xml)
+        time.sleep(2)
+    die(f"the screen could not be read: {said[:200] or 'no answer'}. In front: {front()}. An endless animation, or a connected Playwright or Maestro session, blocks this")
+
+
 def png(path):
     data = adb("exec-out", "screencap", "-p", binary=True)
     if not data.startswith(b"\x89PNG"):
@@ -212,7 +231,9 @@ def main():
         p = lambda k: sh(f"getprop {k}").strip()
         print(json.dumps(dict(serial=SERIAL, model=p("ro.product.model"), android=p("ro.build.version.release"),
                               api=p("ro.build.version.sdk"), abi=p("ro.product.cpu.abi"), size=sh("wm size").strip(),
-                              google_play=("com.android.vending" in sh("pm list packages com.android.vending", ok=True))), indent=1))
+                              front=front(),
+                              # images without Google Play carry a stub of the store app, but are not "user" builds
+                              google_play=("com.android.vending" in sh("pm list packages com.android.vending", ok=True) and p("ro.build.type") == "user")), indent=1))
         return
     run = find_run(a.run)
     cfg = load_config(run)
@@ -251,10 +272,15 @@ def main():
         print("force-stopped. Android delivers no push messages to a force-stopped app: use 'kill' for that test")
     elif c == "kill":
         sh("input keyevent HOME")
-        time.sleep(1)
-        sh(f"am kill {pkg}")
-        time.sleep(1)
-        print("process is gone, as after a system kill" if not pid(pkg) else "still running (a foreground service keeps it alive)")
+        for _ in range(12):  # Android gives up a process only some seconds after it left the screen
+            time.sleep(1.5)
+            sh(f"am kill {pkg}")
+            if not pid(pkg):
+                break
+        else:
+            sh(f"run-as {pkg} kill -9 {pid(pkg)}", ok=True)  # works for debug builds
+            time.sleep(1)
+        print("process is gone, as after a system kill" if not pid(pkg) else "still running: a foreground service or another app keeps it alive")
     elif c == "background":
         sh("input keyevent HOME")
         print("in background")
@@ -264,8 +290,7 @@ def main():
         print(rel(f))
     elif c == "dump":
         # uiautomator cannot run while a Playwright Android session is connected: both need the same system service
-        sh("uiautomator dump /sdcard/audit_ui.xml")
-        root = ET.fromstring(sh("cat /sdcard/audit_ui.xml"))
+        root = ui_tree()
         items = []
         for n in root.iter("node"):
             g = n.attrib

@@ -34,6 +34,7 @@ def step(title):
         except Exception as e:
             traceback.print_exc()
             results.append((title, False, str(e)[:200]))
+            look()
         return f
     return deco
 
@@ -41,6 +42,21 @@ def step(title):
 def has(text, *words):
     for w in words:
         assert w in text, f"{w!r} is missing"
+
+
+def look(name=None):
+    """Prints a small screenshot into the log, because that is all some environments can read."""
+    import base64, io
+    from PIL import Image
+    try:
+        im = Image.open(io.BytesIO(subprocess.run(["adb", "-s", SERIAL, "exec-out", "screencap", "-p"], capture_output=True).stdout) if not name else name).convert("RGB")
+        im.thumbnail((300, 640))
+        b = io.BytesIO()
+        im.save(b, "JPEG", quality=45)
+        d = base64.b64encode(b.getvalue()).decode()
+        print("IMG-START\n" + "\n".join(d[i:i + 180] for i in range(0, len(d), 180)) + "\nIMG-END", flush=True)
+    except Exception as e:
+        print("no picture:", e)
 
 
 def flutter_run(mode):
@@ -89,6 +105,7 @@ app = dict(p=None)
 def _():
     has(py("preflight.py", "."), "flutter", "native_ui=yes")
     has(py("device.py", "info"), '"api"')
+    look()
 
 
 @step("debug build starts and is recognised")
@@ -99,6 +116,7 @@ def _():
 
 @step("widget ids and labels are visible to the drivers")
 def _():
+    look()
     has(py("device.py", "dump", "login"), "email_field", "password_field", "login_button")
 
 
@@ -161,6 +179,7 @@ def _():
     js("flutter_perf.mjs", "overlay", "on", *VM)
     py("device.py", "scroll", "--times", "4")
     py("device.py", "shot", "PERF-10-overlay")
+    look()
     js("flutter_perf.mjs", "overlay", "off", *VM)
     out = js("flutter_perf.mjs", "record", *VM, "--run", RUN, "--name", "PERF-11", "--cpu", "--", sys.executable, S / "device.py", "scroll", "--times", "8")
     has(out, "profile build", "UI thread", "raster thread")

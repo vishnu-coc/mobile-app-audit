@@ -108,6 +108,9 @@ export async function runSteps(ctx, steps) {
     try { Object.assign(rec, await runStep(ctx, step), { ok: true }); }
     catch (e) {
       Object.assign(rec, { ok: false, error: String(e.message).split('\n')[0] });
+      try {                                           // often another window is in front, such as "App isn't responding" or a permission question
+        rec.inFront = String(await ctx.devices[step.on || Object.keys(ctx.devices)[0]].shell('dumpsys window')).match(/mCurrentFocus=Window\{\S+ \S+ (.+?)\}/)?.[1];
+      } catch { /* device gone */ }
       for (const w of Object.keys(ctx.devices)) try { rec[`failShot${w}`] = await ctx.shot(w, `${ctx.name}-FAILED-step${i + 1}`); } catch { /* device gone */ }
     }
     rec.ms = Date.now() - t0;
@@ -151,7 +154,7 @@ async function main() {
   const ctx = { devices, info, pkg, name: opt.name, shot: async (w, n) => { const f = unique(shots, `${n}.${w}`, '.png'); await devices[w].screenshot({ path: f }); return path.relative(opt.run, f).split(path.sep).join('/'); } };
   const trace = await runSteps(ctx, steps);
   const f = unique(shots, `${opt.name}.trace`, '.json'); fs.writeFileSync(f, JSON.stringify(trace, null, 1));
-  for (const s of trace.steps) console.log(`${s.ok ? 'ok  ' : 'FAIL'} ${s.n} ${String(s.ms).padStart(6)} ms  ${JSON.stringify(s.step).slice(0, 110)}${s.value ? ` -> ${JSON.stringify(s.value)}` : ''}${s.shot ? ` -> ${s.shot}` : ''}${s.error ? `\n     ${s.error}` : ''}`);
+  for (const s of trace.steps) console.log(`${s.ok ? 'ok  ' : 'FAIL'} ${s.n} ${String(s.ms).padStart(6)} ms  ${JSON.stringify(s.step).slice(0, 110)}${s.value ? ` -> ${JSON.stringify(s.value)}` : ''}${s.shot ? ` -> ${s.shot}` : ''}${s.error ? `\n     ${s.error}${s.inFront ? `\n     in front: ${s.inFront}` : ''}` : ''}`);
   console.log(`${trace.ok ? 'all steps ran' : `stopped, ${trace.notRun} step(s) not run`}; trace ${path.relative(opt.run, f).split(path.sep).join('/')}`);
   await Promise.all(Object.values(devices).map(d => d.close().catch(() => {})));
   process.exit(trace.ok ? 0 : 1);
