@@ -1,0 +1,10 @@
+{
+  "name": "mobile-app-audit",
+  "version": "1.0.0",
+  "description": "Evidence-based QA, security and performance audit of a mobile app on the Android emulator, with a PDF release report and a developer fix list.",
+  "author": { "name": "vishnu-coc", "url": "https://github.com/vishnu-coc" },
+  "homepage": "https://github.com/vishnu-coc/mobile-app-audit",
+  "repository": "https://github.com/vishnu-coc/mobile-app-audit",
+  "license": "MIT",
+  "keywords": ["flutter", "android", "qa", "testing", "security", "performance", "playwright", "maestro"]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "vishnu-coc-mobile-qa",
+  "description": "Mobile app testing for Claude Code",
+  "owner": { "name": "vishnu-coc" },
+  "plugins": [
+    {
+      "name": "mobile-app-audit",
+      "source": "./",
+      "description": "Evidence-based QA, security and performance audit of a mobile app on the Android emulator, with a PDF release report and a developer fix list."
+    }
+  ]
+}

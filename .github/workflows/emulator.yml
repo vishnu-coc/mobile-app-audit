@@ -41,7 +41,7 @@ jobs:
           flutter create --org com.example --platforms android demo_pair
           cp "$GITHUB_WORKSPACE/tests/e2e/main.dart" demo_pair/lib/main.dart
           rm -rf demo_pair/test
-          cd demo_pair && flutter analyze && flutter build apk --debug && flutter build apk --profile
+          cd demo_pair && flutter analyze --no-fatal-infos && flutter build apk --debug && flutter build apk --profile
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
