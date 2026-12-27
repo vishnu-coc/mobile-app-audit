@@ -31,8 +31,12 @@
 | FAIL | done, and it does not work | `bug` |
 | PARTIAL | done, but a layer or side is unverified | `reason` |
 | BLOCKED | impossible without something you lack | `reason`, `unblock` |
-| NOT_TESTED | possible, not done | `reason` |
-| NA | the app has no such thing | `reason` |
+| NOT_TESTED | attempted, but it could not be done | `reason` and `tried` (what you did, what stopped you), or `"scope":"user"` if the user asked for a smaller test |
+| NA | the app has no such thing; it disappears from the report | `reason` |
+
+To leave something out by the owner's decision: `{"op":"exclude","module":"PAY","reason":"...","decided_by":"owner, in chat"}`, or `"cases":["AUTH-03"]`. Only the owner decides this. It leaves the counts, the report names it in one line, and with important cases excluded the result can be no better than "ready with minor fixes".
+
+BLOCKED is for outside accounts and hardware. For a case that a local server can cover, it also needs `tried`.
 
 `layers` lists what you really checked. `actual` states what was seen, not "works". If the database is out of reach, a PASS is allowed but the report marks storage as unverified.
 

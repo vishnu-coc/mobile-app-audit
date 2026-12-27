@@ -46,7 +46,7 @@ python3 S/device.py shot PERF-17-images
 node S/flutter_perf.mjs reset --vm RUN/.vm                             # always, or later screenshots are spoiled
 ```
 
-**4. Profile build: measure.** Everything after `--` is the interaction. It runs three times by default, so noise is visible.
+**4. Profile build: measure.** Everything after `--` is the interaction. It runs five times by default, because one run says nothing: identical builds differ from run to run. Use at least 200 frames a run (more `--times`), or the 99th percentile is a single frame.
 
 ```bash
 node S/flutter_perf.mjs record --vm RUN/.vm --run RUN --name PERF-11-list --serial emulator-5554 --cpu -- python3 S/device.py scroll --times 12
@@ -125,7 +125,7 @@ Take one overlay screenshot for each key screen in the profile build. The overla
 ```json
 [{"op":"metric","from":"evidence/perf/PERF-11-list.frames.json"},
  {"op":"optimization","title":"Chat history scroll","change":"ListView.builder in place of a Column; cacheWidth on avatars.","bug":"BUG-012","kept":true,"from":"evidence/perf/PERF-11-fix.compare.json"},
- {"op":"result","case":"PERF-11","status":"PARTIAL","reason":"Measured on an emulator only.","steps":["12 flings in chat history, 3 runs, profile build"],
+ {"op":"result","case":"PERF-11","status":"PARTIAL","reason":"Measured on an emulator only.","steps":["12 flings in chat history, 5 runs, profile build"],
   "expected":"1 percent janky frames or fewer","actual":"2 percent janky, raster thread, after the fix; 20 percent before",
   "layers":["ui","perf"],"device":"Pixel 8 emulator, 60 Hz","evidence":["evidence/perf/PERF-11-list-2.frames.json","evidence/screens/PERF-10-overlay-chat.png"]}]
 ```

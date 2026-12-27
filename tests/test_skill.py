@@ -336,6 +336,11 @@ class Device(Base):
         self.assertIn("DART EXCEPTION", out)
         log = next((self.run_dir / "evidence/logs").glob("run*.log")).read_text()
         self.assertNotIn("abcdef1234567890TOKEN", log)
+        import device
+        f = self.dir / "x.log"
+        f.write_text("I AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<\nE AndroidRuntime: FATAL EXCEPTION: main\nE AndroidRuntime: Process: com.other.app, PID: 9\n")
+        self.assertEqual(list(device.scan_log(f, "com.mine")[1]), ["CRASH of another app or the system, not a finding"])
+        self.assertEqual(list(device.scan_log(f, "com.other.app")[1]), ["CRASH"])
         self.assertIn("process is gone", self.d("kill").stdout)
         self.assertNotIn("p w", self.d("text", "$env:MY_PASS").stdout)
 
@@ -351,7 +356,7 @@ class Performance(Base):
 
     def test_measure_fix_compare_record(self):
         slow, fast = self.app(JANK="0.2"), self.app(JANK="0.02")
-        self.assertIn("janky 60 (20%)", slow("record", "--name", "before", "--cpu").stdout)
+        self.assertIn("janky 100 (20%)", slow("record", "--name", "before", "--cpu").stdout)
         self.assertEqual(fast("record", "--name", "after").returncode, 0)
         p = self.run_dir / "evidence/perf"
         self.assertIn("better", self.ok("flutter_perf.mjs", "compare", p / "before.frames.json", p / "after.frames.json", "--run", self.run_dir, "--name", "fix"))

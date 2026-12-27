@@ -92,7 +92,7 @@ def start(pkg):
     return dict(state=g("LaunchState"), total_ms=g("TotalTime"), wait_ms=g("WaitTime"), raw=out.strip())
 
 
-CRASH = [("CRASH", r"FATAL EXCEPTION|Fatal signal \d+|>>> .* <<<"), ("ANR", r"ANR in |Input dispatching timed out"),
+CRASH = [("CRASH", r"FATAL EXCEPTION|Fatal signal \d+|name: .*>>> \S+ <<<"), ("ANR", r"ANR in |Input dispatching timed out"),
          ("DART EXCEPTION", r"Unhandled Exception|EXCEPTION CAUGHT BY|\[ERROR:flutter"),
          ("RENDER OVERFLOW", r"A RenderFlex overflowed|overflowed by [\d.]+ pixels"),
          ("STRICT MODE / LEAK", r"was leaked|has leaked")]
@@ -103,6 +103,8 @@ def scan_log(path, pkg=""):
     for i, l in enumerate(lines):
         for name, rx in CRASH:
             if re.search(rx, l):
+                if name in ("CRASH", "ANR") and pkg and pkg not in " ".join(lines[max(0, i - 3):i + 6]):
+                    name = f"{name} of another app or the system, not a finding"
                 hits.setdefault(name, []).append((i + 1, " / ".join(x.strip()[-160:] for x in lines[i:i + 3])))
                 break
     return len(lines), hits
@@ -110,8 +112,9 @@ def scan_log(path, pkg=""):
 
 def front():
     """The window in front. A system "isn't responding" dialog there explains most puzzling failures."""
-    m = re.search(r"mCurrentFocus=Window\{\S+ \S+ (.+?)\}", sh("dumpsys window", ok=True))
-    return m[1] if m else "unknown"
+    # "dumpsys window" starts with the state at the last hang, so only the last entry is current
+    m = re.findall(r"mCurrentFocus=Window\{\S+ \S+ (.+?)\}", sh("dumpsys window displays", ok=True))
+    return m[-1] if m else "unknown"
 
 
 def package_info(pkg):
@@ -185,7 +188,8 @@ def perf(pkg, out):
     r["cold_start_ms"] = dict(samples=cold, median=vals[len(vals) // 2] if vals else None)
     sh("input keyevent HOME")
     time.sleep(1)
-    r["resume_ms"] = start(pkg)["total_ms"]
+    back = start(pkg)
+    r["resume_ms"] = next((int(v) for v in (back["total_ms"], back["wait_ms"]) if v.isdigit()), None)
     time.sleep(2)
     mem = sh(f"dumpsys meminfo {pkg}", ok=True)
     m = re.search(r"TOTAL PSS:\s*(\d+)|^\s*TOTAL\s+(\d+)", mem, re.M)
@@ -399,13 +403,13 @@ def main():
         f.write_text(redact(raw.read_text(encoding="utf-8", errors="replace")), encoding="utf-8")
         raw.unlink()  # the raw log may hold tokens; the redacted copy is the evidence
         st.unlink()
-        n, hits = scan_log(f)
+        n, hits = scan_log(f, pkg)
         print(f"{rel(f)}: {n} lines")
         for k, v in hits.items():
             print(f"{k}: {len(v)}")
             for ln, t in v[:3]:
                 print(f"  line {ln}: {t[:420]}")
-        if not hits:
+        if not any("not a finding" not in k for k in hits):
             print("no crash, ANR, Dart exception or overflow found in this window")
     elif c == "net":
         m = arg(0, "offline, online, slow, normal, wifi-off or wifi-on")

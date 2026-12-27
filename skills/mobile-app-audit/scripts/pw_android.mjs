@@ -43,10 +43,25 @@ export async function find(device, target, pkg, timeout = 10000) {
   throw new Error(`not found within ${timeout} ms: ${JSON.stringify(target)}`);
 }
 
+// Plain finger movements. Playwright's own scroll does not move Flutter lists.
+export async function drag(d, area, dir, ms = 500) {
+  let box;
+  if (area) try { box = (await d.info(area)).bounds; } catch { /* use the whole screen */ }
+  if (!(box?.width > 100 && box?.height > 100)) {
+    const m = [...String(await d.shell('wm size')).matchAll(/(\d+)x(\d+)/g)].at(-1) ?? [0, 1080, 2000];
+    box = { x: 0, y: 0, width: +m[1], height: +m[2] };
+  }
+  const at = (fx, fy) => `${Math.round(box.x + box.width * fx)} ${Math.round(box.y + box.height * fy)}`;
+  const [a, b] = { up: [at(.5, .75), at(.5, .3)], down: [at(.5, .3), at(.5, .75)], left: [at(.85, .5), at(.15, .5)], right: [at(.15, .5), at(.85, .5)] }[dir] ?? [];
+  if (!a) throw new Error('a direction is up, down, left or right');
+  await d.shell(`input swipe ${a} ${b} ${ms}`);
+  await new Promise(r => setTimeout(r, 350));
+}
+
 export async function runStep(ctx, step) {
   const who = step.on || Object.keys(ctx.devices)[0], d = ctx.devices[who], { pkg } = ctx;
   if (!d) throw new Error(`step uses device "${who}", which was not given with --device`);
-  const t = step.timeout ?? 10000;
+  const t = step.timeout ?? 20000;
   const kind = ['launch', 'tap', 'longTap', 'fill', 'type', 'press', 'swipe', 'scrollTo', 'expect', 'expectGone', 'shot', 'wait',
     'webview', 'readText'].find(k => k in step);
   switch (kind) {
@@ -61,12 +76,12 @@ export async function runStep(ctx, step) {
     }
     case 'type': return d.input.type(String(env(step.type)));   // into the focused field, key by key
     case 'press': return d.input.press(step.press);             // Back, Home, Enter ...
-    case 'swipe': return d.swipe(await find(d, step.target ?? { scrollable: true }, pkg, t), step.swipe, step.percent ?? 0.7);
+    case 'swipe': return drag(d, step.target && await find(d, step.target, pkg, t), step.swipe, step.ms ?? 300);   // the way the finger moves
     case 'scrollTo': {
-      const area = step.in ?? { scrollable: true };
-      for (let i = 0; i < (step.max ?? 12); i++) {
+      const area = step.in && await find(d, step.in, pkg, t);
+      for (let i = 0; i < (step.max ?? 25); i++) {
         try { return void await find(d, step.scrollTo, pkg, 900); } catch { /* keep scrolling */ }
-        await d.scroll(await find(d, area, pkg, t), step.direction ?? 'down', 0.6);
+        await drag(d, area, { down: 'up', up: 'down', right: 'left', left: 'right' }[step.direction ?? 'down']);   // to see what is below, the finger moves up
       }
       throw new Error(`not found after scrolling: ${JSON.stringify(step.scrollTo)}`);
     }
@@ -109,7 +124,7 @@ export async function runSteps(ctx, steps) {
     catch (e) {
       Object.assign(rec, { ok: false, error: String(e.message).split('\n')[0] });
       try {                                           // often another window is in front, such as "App isn't responding" or a permission question
-        rec.inFront = String(await ctx.devices[step.on || Object.keys(ctx.devices)[0]].shell('dumpsys window')).match(/mCurrentFocus=Window\{\S+ \S+ (.+?)\}/)?.[1];
+        rec.inFront = String(await ctx.devices[step.on || Object.keys(ctx.devices)[0]].shell('dumpsys window displays')).match(/(?:[\s\S]*)mCurrentFocus=Window\{\S+ \S+ (.+?)\}/)?.[1];
       } catch { /* device gone */ }
       for (const w of Object.keys(ctx.devices)) try { rec[`failShot${w}`] = await ctx.shot(w, `${ctx.name}-FAILED-step${i + 1}`); } catch { /* device gone */ }
     }

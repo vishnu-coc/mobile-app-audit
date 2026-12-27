@@ -7,14 +7,14 @@ The case ids are in `assets/catalog.psv`. This page says how to run them well, a
 ## Authentication
 - Read codes from a test inbox or a staging-only endpoint the user points to. No access: AUTH-03 and AUTH-04 are BLOCKED. Never ask for a real person's code.
 - Try: wrong code, old code after a resend, the same code twice, a code for another e-mail, spaces and capitals in the e-mail, double tap on Send.
-- Expiry: wait it out or have staging shorten it. A changed device clock does not test the server.
+- Expiry: shorten the lifetime in the test server's settings, or move `expires_at` of your own test code into the past. A changed device clock does not test the server.
 - Refresh: when the access token has expired, send several requests at once. One refresh should happen, and no logout.
 - Logout: press Back, relaunch, then use the old token with `api_probe.py`. If it still works, that is a SEC-009 finding.
 - Error texts for "unknown e-mail" and "wrong password" should not reveal who has an account.
 
 ## Onboarding and profile
 - Kill the app on every step and reopen. Go back and change an early answer, then check that dependent answers are reset.
-- After the last step read the profile from the API and compare **every** field with what was entered. Codes get swapped easily: native and learning language, level labels and stored values.
+- After the last step read the profile from the API and compare **every** field with what was entered. Similar fields get swapped easily, such as two language choices, or level labels and stored values.
 - Edit on device A, then open the profile on device B or after a restart. Cancel must change nothing, on the server either.
 
 ## Assessment
@@ -94,6 +94,8 @@ flutter test --coverage 2>&1 | tee RUN/evidence/tests/unit.txt
 flutter test integration_test --flavor staging -d emulator-5554 2>&1 | tee RUN/evidence/tests/integration.txt
 ```
 
+- `audit.py coverage coverage/lcov.info` gives total coverage and the weakest files. Run the backend's own tests too (AUTO-04): look in its `package.json`, `Makefile` or CI file.
+- `flutter analyze` fails on mere notices too. `--no-fatal-infos` separates them from real warnings.
 - Never skip, delete or loosen a failing test. Decide whether the test or the app is wrong, and say which.
 - With `allow_fixes`, add tests in the project's own style (mocktail, bloc_test and so on): first one for each confirmed bug, then for critical paths without any.
 - A new test must fail against the bug before it passes with the fix. Otherwise it proves nothing.

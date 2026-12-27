@@ -2,7 +2,7 @@
 // Measures a running Flutter app through the Dart VM service: the same live data that DevTools shows.
 //   node flutter_perf.mjs info     --vm URI
 //   node flutter_perf.mjs overlay  on|off --vm URI                             performance overlay, then: device.py shot NAME
-//   node flutter_perf.mjs record   --vm URI --run RUN --name PERF-11 --serial emulator-5554 [--repeat 3] [--cpu] -- COMMAND ...
+//   node flutter_perf.mjs record   --vm URI --run RUN --name PERF-11 --serial emulator-5554 [--repeat 5] [--cpu] -- COMMAND ...
 //   node flutter_perf.mjs rebuilds --vm URI --run RUN --name UI-16-chat -- COMMAND ...      debug build: which widgets rebuild
 //   node flutter_perf.mjs leak     --vm URI --run RUN --name UI-17 --times 8 -- COMMAND ... memory after each open and close
 //   node flutter_perf.mjs toggle   NAME on|off --vm URI                        repaintRainbow, invertOversizedImages, ...
@@ -68,12 +68,12 @@ export function summarise(frames, hz) {
 }
 
 export function cpuTop(c, n = 15) {
-  const tot = c.sampleCount || 1, rows = (c.functions ?? []).map(f => ({ name: [f.function?.owner?.name, f.function?.name].filter(Boolean).join('.'), where: f.resolvedUrl ?? '', self: r1(100 * (f.exclusiveTicks ?? 0) / tot), total: r1(100 * (f.inclusiveTicks ?? 0) / tot) }));
-  const app = w => /^(package:|file:)/.test(w) && !/^package:(flutter|vector_math|collection|sky_engine)\//.test(w);
-  return { samples: c.sampleCount, periodMicros: c.samplePeriod, ownCodeAndPackages: rows.filter(r => app(r.where) && r.total >= 1).sort((a, b) => b.total - a.total).slice(0, n), mostSelfTime: rows.filter(r => r.self >= 1).sort((a, b) => b.self - a.self).slice(0, n) };
+  const tot = c.sampleCount || 1, rows = (c.functions ?? []).map(f => ({ name: [f.function?.owner?.name, f.function?.name].filter(Boolean).join('.'), where: (f.resolvedUrl ?? '').replace(/^file:.*?\/(?=(?:lib|\.pub-cache|hosted)\/)/, ''), raw: f.resolvedUrl ?? '', self: r1(100 * (f.exclusiveTicks ?? 0) / tot), total: r1(100 * (f.inclusiveTicks ?? 0) / tot) }));
+  const app = w => /^(package:|file:)/.test(w) && !/^package:(flutter|vector_math|collection|sky_engine)\/|\/packages\/flutter\/lib\/|\/dart-sdk\/|\/pkg\/sky_engine\//.test(w);
+  return { samples: c.sampleCount, periodMicros: c.samplePeriod, ownCodeAndPackages: rows.filter(r => app(r.raw) && r.total >= 1).sort((a, b) => b.total - a.total).slice(0, n).map(({ raw, ...r }) => r), mostSelfTime: rows.filter(r => r.self >= 1).sort((a, b) => b.self - a.self).slice(0, n).map(({ raw, ...r }) => r) };
 }
 
-export async function record(vm, { cmd, hz, repeat = 3, cpu = false, interact = run }) {
+export async function record(vm, { cmd, hz, repeat = 5, cpu = false, interact = run }) {
   const frames = []; let bucket = null;
   vm.onEvent(e => { if (bucket && e.extensionKind === 'Flutter.Frame') { const d = e.extensionData; bucket.push({ number: +d.number, start: +d.startTime, build: +d.build, raster: +d.raster, elapsed: +d.elapsed }); } });
   await vm.call('streamListen', { streamId: 'Extension' });
@@ -130,10 +130,12 @@ export function compare(b, a) {
   if (b.kind !== 'frames') why.push('only "record" files can be compared');
   if (b.build === 'debug') why.push('debug builds say nothing about speed');
   if (why.length) throw new Error('not comparable: ' + why.join('; '));
-  // a change counts only if every run after it beats every run before it; otherwise it is within the noise
-  const row = (name, unit, f) => { const x = b.runs.map(f), y = a.runs.map(f), lo = Math.min, hi = Math.max; return { name, unit, before: f(b.all), after: f(a.all), beforeRange: [lo(...x), hi(...x)], afterRange: [lo(...y), hi(...y)], result: hi(...y) < lo(...x) ? 'better' : lo(...y) > hi(...x) ? 'worse' : 'no clear change' }; };
+  // a change counts only if every run after it beats every run before it and the difference is at least 10 percent;
+  // the slowest 1 percent says nothing when a run has few frames, because it is then a single frame
+  const few = Math.min(...b.runs.map(r => r.frames), ...a.runs.map(r => r.frames)) < 200;
+  const row = (name, unit, f) => { const x = b.runs.map(f), y = a.runs.map(f), lo = Math.min, hi = Math.max; return { name, unit, before: f(b.all), after: f(a.all), beforeRange: [lo(...x), hi(...x)], afterRange: [lo(...y), hi(...y)], result: few && /99th/.test(name) ? 'too few frames' : Math.abs(f(a.all) - f(b.all)) < 0.1 * Math.max(f(b.all), f(a.all)) ? 'no clear change' : hi(...y) < lo(...x) ? 'better' : lo(...y) > hi(...x) ? 'worse' : 'no clear change' }; };
   const rows = [row('Janky frames', '%', s => s.jankyPercent), row('UI thread, 90th percentile', 'ms', s => s.uiMs.p90), row('UI thread, 99th percentile', 'ms', s => s.uiMs.p99), row('Raster thread, 90th percentile', 'ms', s => s.rasterMs.p90), row('Raster thread, 99th percentile', 'ms', s => s.rasterMs.p99)];
-  return { enoughRuns: b.runs.length >= 3 && a.runs.length >= 3, rows };
+  return { enoughRuns: b.runs.length >= 5 && a.runs.length >= 5, rows };
 }
 
 function save(o, name, ext, data) {
@@ -151,7 +153,7 @@ async function main() {
   if (what === 'compare') {
     const rd = f => { const d = JSON.parse(fs.readFileSync(f, 'utf8')); return d; }, c = compare(rd(x), rd(y));
     for (const r of c.rows) console.log(`${r.name.padEnd(32)} ${r.before} -> ${r.after} ${r.unit}   ${r.result}   (runs ${r.beforeRange.join('-')} -> ${r.afterRange.join('-')})`);
-    if (!c.enoughRuns) console.log('fewer than 3 runs on a side: too few to trust');
+    if (!c.enoughRuns) console.log('fewer than 5 runs on a side: too few to trust');
     const meta = rd(y); return save(o, o.name, 'compare', { kind: 'comparison', build: meta.build, emulator: meta.emulator, serial: meta.serial, before: path.basename(x), after: path.basename(y), ...c });
   }
   if (!o.vm || !['info', 'overlay', 'record', 'rebuilds', 'leak', 'toggle', 'slow', 'reset'].includes(what)) { console.error('usage: node flutter_perf.mjs info|overlay|record|rebuilds|leak|toggle|slow|reset|compare ... ; see the top of this file'); process.exit(2); }
@@ -167,7 +169,7 @@ async function main() {
     } else if (what === 'record') {
       const serial = o.serial ?? process.env.AUDIT_SERIAL; if (!serial) throw new Error('give --serial, so the report knows which device was measured');
       if (vm.mode === 'debug' && !o['allow-debug']) throw new Error('this is a debug build, and its frame times are misleading. Start the app with "flutter run --profile". To look for causes only, add --allow-debug');
-      const hz = await refreshRate(vm, o.hz), m = await record(vm, { cmd, hz, repeat: Math.min(10, Math.max(1, Number(o.repeat ?? 3))), cpu: o.cpu }), s = m.all, emulator = serial.startsWith('emulator-');
+      const hz = await refreshRate(vm, o.hz), m = await record(vm, { cmd, hz, repeat: Math.min(10, Math.max(1, Number(o.repeat ?? 5))), cpu: o.cpu }), s = m.all, emulator = serial.startsWith('emulator-');
       const cond = `${emulator ? '' : 'phone '}${serial}, ${hz} Hz, ${o.name}`, M = (name, value, unit, limit) => ({ name, value, unit, condition: cond, samples: s.frames, target: `${limit} ${unit} or less`, verdict: emulator || vm.mode === 'debug' ? 'INFO' : value <= limit ? 'PASS' : 'FAIL' }), limit = Number(o['jank-limit'] ?? 1);
       console.log(`${vm.mode} build, ${hz} Hz, budget ${s.budgetMs} ms, ${s.frames} frames in ${m.runs.length} run(s)`);
       console.log(`janky ${s.janky} (${s.jankyPercent}%), per run ${m.runs.map(r => r.jankyPercent + '%').join(', ')}; frozen over 700 ms: ${s.over700ms}`);

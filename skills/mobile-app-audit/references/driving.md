@@ -97,6 +97,28 @@ Flutter ignores Android's proxy setting, so a normal proxy shows nothing. Use th
 
 It covers `http` and `dio`. It does not show WebSocket messages or requests made by native SDKs such as RevenueCat and Firebase: use their debug logs in logcat. Requests repeated within a second are flagged (UI-18). Other frameworks: a debug build that trusts a mitmproxy certificate, on staging only.
 
+## Network lab: make the server misbehave
+
+`net_lab.py` sits between the app and its test server. Start it once, leave it running, and point the app at it: `--dart-define=API_URL=http://10.0.2.2:8090`, or whatever name the project uses. Without a setting to change: run the server on another port and give the lab the port the app expects (`--listen 3000 --to http://127.0.0.1:3001`). On a phone: `adb reverse tcp:8090 tcp:8090` and `http://127.0.0.1:8090`.
+
+| Want to see | Rule |
+|---|---|
+| Loading states (UI-05, LIFE-04) | `rule "*" delay=4000` |
+| Server never answers (UI-20) | `rule "GET /items" hang` |
+| Error state (UI-07) | `rule "*" status=500` |
+| Slow network (PERF-12) | `rule "*" kbps=50` |
+| Expired session: one refresh, then carry on (AUTH-13) | `rule "GET /me" status=401 times=1` |
+| Session really over (AUTH-12) | `rule "*" status=401` |
+| Missing or empty field (API-03) | `rule "GET /me" drop=name`, `null=name` |
+| Upload breaks off (MEDIA-04) | `rule "POST /upload" cut` |
+| Requests of one screen, data used (UI-18, PERF-08) | `mark`, act, `log UI-18` |
+
+Always end with `net_lab.py clear`. The emulator's own `net slow` does not slow a server on the same computer, so it proves nothing there. Native Android code needs cleartext allowed for this address in the debug build; Dart code does not.
+
+## When the emulator itself is the problem
+
+If a step fails, read "in front:" in its message. "Application Not Responding: com.android.systemui" is a slow emulator, not a bug in the app: run `device.py ready`. On a weak computer use a smaller screen (`device.py set size 720x1600`), one emulator at a time, and longer timeouts. An "isn't responding" message that names *your* app is a finding.
+
 ## Lifecycle and network
 
 | Want | Command | Trap |
@@ -105,7 +127,9 @@ It covers `http` and `dio`. It does not show WebSocket messages or requests made
 | Offline and back | `net offline`, `net online` | log how long the app takes to recover |
 | Slow network | `net slow`, then `net normal` | always reset it |
 | Low memory | `lowmem` | |
-| Upgrade | `install OLD.apk`, use the app, `install NEW.apk --upgrade` | both need the same signing key |
+| Upgrade | build twice with `--build-number 1` and `2`; `install OLD.apk`, use the app, `install NEW.apk --upgrade` | it prints both versions; both need the same signing key |
+| Splash and first screens | `splash LIFE-03` | |
+| A picture for the photo picker | `gallery photo.jpg`, then choose it in the app | |
 | Dark, large text, size | `set dark on`, `set font 2.0`, `set size 720x1280` | reset with `set dark off`, `set font 1.0`, `set size reset` |
 
 ## Performance

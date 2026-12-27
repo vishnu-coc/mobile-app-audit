@@ -25,9 +25,11 @@ Everything goes into a **ledger** through `S/audit.py`. It starts with every cas
    - whether you may change code (`allow_fixes`)
 5. `python3 S/audit.py init --config audit.config.json`, then record `env`, `access` and `inventory`. `references/ledger.md` has every record type.
 
+Then fit the catalogue to the app. For each feature the app does not have, record `module_na` with what you searched, and `NA` for single cases such as PERF-09 and API-10 when there is no live connection. Those features then appear nowhere in the report. Nothing annoys a developer more than a report that talks about chat or calls in an app that has neither.
+
 Do not wait for answers to start. Test what is possible now, and record the rest as BLOCKED with what would unblock it. If no emulator can run, say so at once: code reading and API tests still go ahead, but no screen is "tested".
 
-If the user asked about one feature only, test that module plus LIFE-01, LIFE-02 and AUTH-10. Record the other cases as NOT_TESTED, "outside the requested scope".
+If the user asked about one feature only, test that module plus LIFE-01, LIFE-02 and AUTH-10. Record the other cases as NOT_TESTED with `"scope":"user"`. If the owner wants a feature left out for good, use an `exclude` record: the report then names it in one line.
 
 ## Boundaries
 
@@ -47,6 +49,15 @@ These protect real people and money, so they hold even when a deadline presses:
 - **End: release build** for a short smoke test, the secret scan of the app file, and app size.
 
 If the user asks only about speed, run LIFE-01 and LIFE-02, then go straight to `references/performance.md`.
+
+## Prepare the test stand
+
+Most cases that end up "not tested" fail on preparation, not on the app. With a local or staging server, do this once before Phase 2:
+
+1. **Data.** Seed enough through the project's own seed script or API: 200 items in each main list, several pages of history, real-looking pictures, two users.
+2. **Network lab.** `python3 S/net_lab.py serve --to http://127.0.0.1:3000` in the background, with the app pointed at `http://10.0.2.2:8090`. It can delay, hang, fail, cut and strip answers, and it logs every request. `references/driving.md` shows how.
+3. **States you cannot wait for.** Expired codes, sessions and subscriptions: on a test server shorten the lifetime in its settings, or change the record of your own test account.
+4. **Calm emulator.** `python3 S/device.py ready` closes hung system dialogs.
 
 ## Work loop
 
@@ -76,6 +87,14 @@ When something fails:
 - Send a short progress line after each module: what passed, what broke, what is next.
 - If context runs low or the session restarts, continue with `audit.py status` and `audit.py next`. The ledger is the memory.
 
+### Close the gaps
+
+When every module is done, run `python3 S/audit.py gaps`. It lists open cases in three groups with the way to close each:
+
+- **"You can close these now":** do them. "Not tried", "too fast to see" and "not enough data" are preparation problems with a known answer, and the ledger refuses them as reasons. Repeat until the list is empty, or each entry says what you tried and what stopped you.
+- **"Need a physical phone":** collect them into one request to the user.
+- **"Need an outside account"** (store, Firebase, SMS): the same. Do not test around them with fakes and call it a PASS.
+
 ## Phases
 
 | Phase | Do | Read |
@@ -88,14 +107,15 @@ When something fails:
 | 6 Security | SEC-001 to SEC-020 | `references/security.md` |
 | 7 Automated tests | static analysis, existing tests, new tests for confirmed bugs (AUTO) | `references/modules.md` |
 | 8 Performance | debug build to find causes, **profile build** to measure, overlay screenshots, one fix at a time with before/after proof (PERF, UI-16, UI-17) | `references/performance.md` |
-| 9 Fix and retest | only with `allow_fixes`: smallest fix, `change` record, rerun case and neighbours, then `VERIFIED_FIXED` | `references/ledger.md` |
-| 10 Report | see below | |
+| 9 Close the gaps | `audit.py gaps` until nothing local is left | above |
+| 10 Fix and retest | only with `allow_fixes`: smallest fix, `change` record, rerun case and neighbours, then `VERIFIED_FIXED` | `references/ledger.md` |
+| 11 Report | see below | |
 
 OmniRoute and Headroom affect how Claude's own requests travel, not how the app is tested. Read `references/toolchain.md` when the user wants them set up, or when preflight shows they are in use. Two rules matter either way: evidence is always the file on disk, because Headroom can shorten what you see; and before you call anything a PASS from a long output, reopen the exact lines from the file.
 
 ## Report
 
-1. `python3 S/audit.py validate`. Fix every error. It lists cases with no result, missing reasons and changed evidence.
+1. `python3 S/audit.py validate`. Fix every error. It lists cases with no result, missing reasons and changed evidence, and warns about partly checked cases you could still finish.
 2. Challenge the result before the user does. Take every critical PASS and every critical or high bug, open its evidence file again, and ask whether it proves the claim. Correct what does not hold.
 3. Optionally record an `auditor_note` in `env`: two or three plain sentences on the overall impression. No numbers in it, because the report computes them.
 4. `python3 -m pip install reportlab pillow pypdf`, then `python3 S/build_report.py`. It writes `Mobile_App_Production_Readiness_Audit_Report.pdf` into the run folder, plus `DEVELOPER_FIX_LIST.md`, `bugs.csv` and `audit_summary.json` for the development team.

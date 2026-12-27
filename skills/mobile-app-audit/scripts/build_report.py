@@ -465,12 +465,12 @@ def build(run, draft):
     opt = L.get("optimizations", [])
     if opt:
         X += [CondPageBreak(50 * mm), Paragraph("Optimizations, before and after", S["h2"]),
-              P("A change counts as better only when every run after it beats every run before it.", "soft")]
-        col = {"better": GOOD, "worse": CRIT, "no clear change": GREY}
+              P("A change counts as better only when every run after it beats every run before it, by at least 10 percent.", "soft")]
+        col = {"better": GOOD, "worse": CRIT, "no clear change": GREY, "too few frames": GREY}
         for o in opt:
             X.append(KeepTogether([P(f"<b>{T(o['title'])}</b>" + (f" ({T(o['bug'])})" if o["bug"] else ""), raw=True),
                                    P(f"{o['change']} {'Kept.' if o['kept'] else 'Not kept.'} Measured in a {o['build']} build on {'an emulator' if o['emulator'] else 'a phone'}."
-                                     + ("" if o["enough"] else " Fewer than 3 runs on a side, so treat this as a hint."), "small"),
+                                     + ("" if o["enough"] else " Fewer than 5 runs on a side, so treat this as a hint."), "small"),
                                    grid(["Measure", "Before", "After", "Result"], [[m["name"], f"{m['before']} {m['unit']}", f"{m['after']} {m['unit']}", (m["result"].capitalize(), col[m["result"]])] for m in o["rows"]], (40, 18, 18, 24)), Spacer(1, 8)]))
     sec("Crash and stability findings")
     st = [c for c in L["cases"] if (c["module"] == "LIFE" or c["id"] in ("PERF-14", "PERF-13", "PERF-09")) and c["status"] in ("PASS", "FAIL", "PARTIAL")]
