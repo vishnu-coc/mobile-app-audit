@@ -1,0 +1,16 @@
+{
+  "app_name": "My App",
+  "app_id": "com.example.myapp",
+  "environment": "staging",
+  "api_base": "https://api.staging.example.com/v1",
+  "test_hosts": ["api.staging.example.com"],
+  "production_hosts": ["api.example.com"],
+  "auth_header": "Authorization: Bearer {token}",
+  "extra_headers": [],
+  "login": { "path": "/auth/login", "body": { "email": "{email}", "password": "{password}" }, "token_field": "data.accessToken" },
+  "accounts": {
+    "A": { "email_env": "TEST_A_EMAIL", "password_env": "TEST_A_PASSWORD", "token_env": "TEST_A_TOKEN" },
+    "B": { "email_env": "TEST_B_EMAIL", "password_env": "TEST_B_PASSWORD", "token_env": "TEST_B_TOKEN" }
+  },
+  "allow_fixes": false
+}
