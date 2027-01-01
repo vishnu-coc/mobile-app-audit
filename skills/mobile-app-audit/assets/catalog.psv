@@ -304,3 +304,14 @@ PRIV-01 | critical | api | 1 | No response returns a password, hash, token or an
 PRIV-02 | high | api | 1 | Errors do not leak stack traces, SQL, file paths or server internals
 PRIV-03 | medium | log | 1 | No personal data, password or token is written to the device logs
 PRIV-04 | medium | api | 1 | Only the fields the screen needs are returned, not the whole record
+
+[REVIEW] Senior developer code review | Code quality | core
+REVIEW-01 | critical | review | 1 | Release build is hardened: not debuggable, no cleartext traffic, backup and ATS are safe
+REVIEW-02 | medium | review | 1 | No debug or verbose logging is left in the shipping code
+REVIEW-03 | high | review | 1 | Dependencies are pinned, maintained and from a trusted registry
+REVIEW-04 | high | review | 1 | Dependency licences are safe to ship in a closed-source app
+REVIEW-05 | high | review | 1 | Secrets and personal data are stored securely, not in plain preferences
+REVIEW-06 | high | review | 1 | The app asks only for permissions it can justify to the store
+REVIEW-07 | medium | review | 1 | Errors are handled, not swallowed, and a crash reporter is wired up
+REVIEW-08 | medium | review | 1 | The project's own analyzer (flutter or dart analyze) is clean
+REVIEW-09 | low | review | 1 | No large architecture smells such as network calls inside build()

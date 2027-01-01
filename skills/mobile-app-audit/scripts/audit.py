@@ -22,10 +22,10 @@ STATUSES = ["PASS", "FAIL", "PARTIAL", "BLOCKED", "NOT_TESTED", "NA"]
 OUT = {"NA", "EXCLUDED"}  # not part of this app, or taken out of scope by its owner
 SEVS = ["critical", "high", "medium", "low", "informational"]
 RANK = {s: i for i, s in enumerate(SEVS)}
-LAYERS = {"ui", "api", "db", "media", "log", "perf", "load"}  # perf: profile build; load: a load_test.py run
+LAYERS = {"ui", "api", "db", "media", "log", "perf", "load", "review"}  # perf: profile build; load: a load_test.py run; review: a senior_review.py scan
 CATEGORIES = ["Authentication", "Onboarding", "Profile", "Matching", "Chat", "Audio/video calls", "Booking",
               "Subscriptions", "Notifications", "Frontend UI/UX", "Backend APIs", "Database", "Security",
-              "Performance", "Stability", "Automated test coverage"]
+              "Performance", "Stability", "Code quality", "Automated test coverage"]
 BUG_STATES = ["OPEN", "FIXED_UNVERIFIED", "VERIFIED_FIXED", "NOT_REPRODUCED", "ACCEPTED_RISK"]
 OPEN_STATES = {"OPEN", "FIXED_UNVERIFIED", "ACCEPTED_RISK"}
 
@@ -233,6 +233,10 @@ def op_result(run, L, op):
             if not any(e["path"].startswith("evidence/load/") and e["path"].endswith(".json") for e in rec["evidence"]):
                 raise Bad(f"{c['id']} needs a file from load_test.py as evidence (evidence/load/...). A load or resilience "
                           "claim without a run behind it is not proof.")
+        if "review" in c["needs"] and st in ("PASS", "FAIL"):
+            if not any(e["path"].startswith("evidence/review/") and e["path"].endswith(".json") for e in rec["evidence"]):
+                raise Bad(f"{c['id']} needs a file from senior_review.py as evidence (evidence/review/...). A code-review "
+                          "claim without a scan behind it is not proof.")
         if "perf" in c["needs"] and st in ("PASS", "FAIL"):
             proof = perf_proof(run, rec["evidence"])
             real = [x for x in proof if x[0] != "debug"]
@@ -458,6 +462,29 @@ def op_load(run, L, op):
                                **({"bug": op["bug"]} if rec["verdict"] == "FAIL" else {})))
 
 
+def op_review(run, L, op):
+    """Ingest one senior_review.py result file, so the report can show the code-review findings."""
+    need(op, "from")
+    ev = evidence(run, L, [op["from"]])
+    try:
+        d = json.loads((run / ev[0]["path"]).read_text(encoding="utf-8"))
+        area = d["area"]
+    except (ValueError, KeyError, TypeError):
+        raise Bad(f"{op['from']} is not a file from senior_review.py")
+    rec = dict(at=now(), area=area, name=txt(op.get("title", d.get("name", area))), verdict=d.get("verdict", "INFO"),
+               reviewed=bool(d.get("reviewed", True)), finding=txt(d.get("finding", "")),
+               counts=d.get("counts", {}), findings=[redact_obj(x) for x in d.get("findings", [])], evidence=ev)
+    L.setdefault("review", []).append(rec)
+    if op.get("case"):
+        if rec["verdict"] == "FAIL" and not op.get("bug"):
+            raise Bad(f"{op['from']} is a FAIL. File the bug first, then pass bug=BUG-xxx so the case links to it.")
+        op_result(run, L, dict(op="result", case=op["case"], status="PASS" if rec["verdict"] != "FAIL" else "FAIL",
+                               steps=[f"senior_review.py {area} on the app source"],
+                               expected="A senior developer would sign off on this area", actual=rec["finding"],
+                               layers=["review"], device="code", evidence=[ev[0]["path"]],
+                               **({"bug": op["bug"]} if rec["verdict"] == "FAIL" else {})))
+
+
 def op_change(run, L, op):
     need(op, "bug", "files", "summary", "authorized_by")
     if not L["config"].get("allow_fixes"):
@@ -615,10 +642,10 @@ def problems(run, L):
     """(errors, warnings): errors stop the report from being called final."""
     err, warn = [], []
     use = {}
-    for coll in ("cases", "bugs", "security", "endpoints", "metrics", "optimizations", "load"):
+    for coll in ("cases", "bugs", "security", "endpoints", "metrics", "optimizations", "load", "review"):
         for x in L.get(coll, []):
             recs = x["history"][-1:] if coll == "cases" else [x]
-            name = x.get("id") or x.get("name") or x.get("title") or x.get("mode") or f"{x.get('method')} {x.get('path')}"
+            name = x.get("id") or x.get("name") or x.get("title") or x.get("mode") or x.get("area") or f"{x.get('method')} {x.get('path')}"
             for r in recs:
                 for e in r.get("evidence", []):
                     p = run / e["path"]
@@ -672,7 +699,7 @@ def cmd_init(a):
     out = Path(a.out or Path(a.config).resolve().parent / "audit_output")
     rid = datetime.now().strftime("%Y%m%d-%H%M%S")
     run = out / rid
-    for d in ("evidence/screens", "evidence/api", "evidence/logs", "evidence/security", "evidence/perf", "evidence/load", "evidence/tests"):
+    for d in ("evidence/screens", "evidence/api", "evidence/logs", "evidence/security", "evidence/perf", "evidence/load", "evidence/review", "evidence/tests"):
         (run / d).mkdir(parents=True, exist_ok=True)
     mods, cases = load_catalog(a.catalog or HERE / "assets" / "catalog.psv")
     L = dict(version=1, run_id=rid, started=now(), started_ts=datetime.now().timestamp(),

@@ -259,6 +259,24 @@ def _():
     has(py("privacy_sweep.py", ok=False), "password_hash")   # /me and /users return a hash: critical
 
 
+@step("senior review reads the source and flags the planted issues")
+def _():
+    fx = APP / "_review_fixture"
+    (fx / "android/app/src/main").mkdir(parents=True, exist_ok=True)
+    (fx / "lib").mkdir(parents=True, exist_ok=True)
+    (fx / "android/app/src/main/AndroidManifest.xml").write_text(
+        '<manifest><uses-permission android:name="android.permission.READ_SMS"/>'
+        '<application android:debuggable="true" android:allowBackup="true"></application></manifest>')
+    (fx / "android/app/build.gradle").write_text("android { buildTypes { release { minifyEnabled false } } }")
+    (fx / "pubspec.yaml").write_text("name: fx\ndependencies:\n  flutter:\n  charts_flutter: ^0.12.0\n")
+    (fx / "lib/main.dart").write_text("class X { void s(SharedPreferences p, String token){ p.setString('auth_token', token); } }")
+    has(py("senior_review.py", "build", str(fx), ok=False), "debuggable")        # debuggable release -> FAIL
+    has(py("senior_review.py", "perms", str(fx), ok=False), "READ_SMS")          # high-risk permission -> FAIL
+    has(py("senior_review.py", "storage", str(fx), ok=False), "plain storage")   # plaintext secret -> FAIL
+    has(py("senior_review.py", "deps", str(fx), ok=False), "charts_flutter")     # abandoned package -> FAIL
+    py("senior_review.py", "arch", str(fx))                                      # clean, exits 0
+
+
 @step("secret scan reads the built app")
 def _():
     py("secret_scan.py", "apk", next((APP / "build/app/outputs/flutter-apk").glob("app-profile.apk")))

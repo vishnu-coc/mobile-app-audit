@@ -1,0 +1,70 @@
+# Static senior-developer review on every pull request.
+#
+# Drop this into YOUR APP's repo at .github/workflows/app-audit.yml
+# (not into the audit skill's repo). It runs the fast, static part of the
+# audit - the senior code review and the secret scan - on each push and PR,
+# and fails the build on a release-blocker. The full emulator audit is too
+# heavy for every PR; run that by hand, or on a schedule, with the skill.
+#
+# It needs no secrets and contacts no server: the review only reads your source.
+
+name: App audit (static review)
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the app
+        uses: actions/checkout@v4
+        with:
+          path: app
+
+      - name: Check out the audit skill
+        uses: actions/checkout@v4
+        with:
+          repository: vishnu-coc/mobile-app-audit   # change if you forked it
+          path: audit
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Optional: install Flutter so `senior_review.py analyze` can run `flutter analyze`.
+      # Without it, the analyze area reports INFO instead of a pass/fail.
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Senior developer review
+        working-directory: app
+        run: |
+          S=../audit/skills/mobile-app-audit/scripts
+          # The review writes its evidence into an audit run, so start a minimal one.
+          printf '{"app_name":"%s","app_id":"ci.review","environment":"ci"}' "${GITHUB_REPOSITORY##*/}" > audit.config.json
+          python3 "$S/audit.py" init --config audit.config.json
+          # Areas that block a release fail the build; advisory areas are reported.
+          blockers=0
+          for area in build deps licenses storage perms; do
+            python3 "$S/senior_review.py" "$area" . || blockers=1
+          done
+          # Advisory: never fail the build, just surface findings.
+          for area in logging errors arch analyze; do
+            python3 "$S/senior_review.py" "$area" . || true
+          done
+          exit $blockers
+
+      - name: Upload the review evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-evidence
+          path: app/audit_output/**/evidence/review/*.json
+          if-no-files-found: ignore

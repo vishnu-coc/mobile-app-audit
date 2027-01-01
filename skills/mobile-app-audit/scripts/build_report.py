@@ -295,7 +295,7 @@ def questions(L, dec):
             return ("Not verified", GREY), "Not fully verified: " + (", ".join(n) or "no applicable module") + "."
         return (("Yes, with warnings", WARN), "Warnings in " + ", ".join(w) + ".") if w else (("Yes", GOOD), yes)
     has = lambda *cats: any(st[c]["status"] != "NOT APPLICABLE" for c in cats)
-    func = [c for c in CATEGORIES if c not in ("Security", "Performance", "Automated test coverage", "Backend APIs", "Database")]
+    func = [c for c in CATEGORIES if c not in ("Security", "Performance", "Code quality", "Automated test coverage", "Backend APIs", "Database")]
     sd, sw = security_decision(L)
     rows = [("Does the entire application work correctly?", *ans(func, "All applicable functional modules passed.", "Failures in")),
             ("Are all frontend screens functioning?", *ans(["Frontend UI/UX"], "All frontend cases passed.", "Failures in")),
@@ -496,6 +496,32 @@ def build(run, draft):
                 X += [Spacer(1, 6), P(f"<b>{T(d['mode'])}</b> response spread: " + T(", ".join(f"{k} \u00d7 {v}" for k, v in d["status_spread"].items()))
                                       + (f"; latency p99 {d['latency_ms']['p99']} ms" if d.get("latency_ms", {}).get("p99") else ""), raw=True)]
 
+    review = L.get("review", [])
+    if review:
+        sec("Senior developer review",
+            "A static read of the source, the way a lead would review it before release: build hardening, dependencies, data handling, permissions and code health. It runs no code and contacts no server.")
+        TITLES = {"build": "Release build hardening", "logging": "Debug logging left in", "deps": "Dependencies",
+                  "licenses": "Dependency licences", "storage": "Secure data at rest", "perms": "Permission hygiene",
+                  "errors": "Error handling & crash reporting", "arch": "Architecture smells", "analyze": "Static analyzer"}
+
+        def rlabel(d):
+            if d["verdict"] == "FAIL":
+                return "Issues", STATUS_COL["FAIL"]
+            if d["verdict"] == "INFO":
+                return "Not assessed", GREY
+            return ("Minor notes", SEV_COL["medium"]) if d.get("findings") else ("Clean", STATUS_COL["PASS"])
+        rows = [[TITLES.get(d["area"], d["area"]), rlabel(d), trunc(d["finding"], 160)] for d in review]
+        X.append(grid(["Area", "Result", "What a reviewer would note"], rows, (24, 12, 64)))
+        flagged = [(d, f) for d in review for f in d.get("findings", []) if f.get("severity") in ("critical", "high", "medium")]
+        flagged.sort(key=lambda t: SEVS.index(t[1]["severity"]) if t[1]["severity"] in SEVS else 9)
+        if flagged:
+            X += [Spacer(1, 8), P("<b>Findings worth a developer's attention</b>", raw=True)]
+            frows = [[(f["severity"].capitalize(), SEV_COL.get(f["severity"], GREY)), TITLES.get(d["area"], d["area"]),
+                      trunc(f.get("at", ""), 34), trunc(f.get("what", ""), 90)] for d, f in flagged[:40]]
+            X.append(grid(["Severity", "Area", "Where", "Finding"], frows, (12, 18, 26, 44)))
+            if len(flagged) > 40:
+                X.append(P(f"{len(flagged) - 40} more in the evidence files under evidence/review/.", "soft"))
+
     sec("Screenshots and evidence", "One screenshot per executed case. All evidence files stay in the run folder.")
     pics = []
     for c in L["cases"]:
@@ -568,11 +594,11 @@ def build(run, draft):
 
     sec("Evidence index", "Hashes show whether a file changed after it was recorded.")
     idx = {}
-    for coll in ("cases", "bugs", "security", "endpoints", "metrics", "optimizations", "load"):
+    for coll in ("cases", "bugs", "security", "endpoints", "metrics", "optimizations", "load", "review"):
         for x in L.get(coll, []):
             for r in (x["history"] if coll == "cases" else [x]):
                 for e in r.get("evidence", []):
-                    label = x.get("id") or x.get("name") or x.get("title") or x.get("mode") or f"{x.get('method', '')} {x.get('path', '')}".strip()
+                    label = x.get("id") or x.get("name") or x.get("title") or x.get("mode") or x.get("area") or f"{x.get('method', '')} {x.get('path', '')}".strip()
                     idx.setdefault((e["path"], e["sha256"]), set()).add(label or "evidence")
     X.append(grid(["File", "SHA-256", "Supports"], [[p, h[:16], ", ".join(sorted(u))] for (p, h), u in sorted(idx.items())], (48, 20, 32), "small"))
 

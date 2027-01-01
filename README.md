@@ -70,10 +70,11 @@ Set test accounts as environment variables before starting Claude Code. Never ty
 | Security | 20 checks: leaked keys (code, Git history, built app), reading other users' data, field tampering, rate limits, tokens, HTTPS and more |
 | Load and resilience | 100 people hitting sign-up in the same second, the crowd size where it breaks, whether one bot can flood a route, whether repeated wrong passwords get locked out, and what a double-tap on Pay does |
 | Privacy before production | reads every captured response and flags passwords, hashes, tokens, card or personal data that should never leave the server, plus stack traces and SQL in error bodies |
+| Senior code review | reads the source the way a lead would before sign-off: release-build hardening (debuggable, R8, signing, backup, cleartext), dependency and licence risk, secrets in plain storage, permission bloat, swallowed errors and missing crash reporting, analyzer cleanliness, and architecture smells |
 | Speed (Flutter) | profile mode, performance overlay, slow frames and their cause, widget rebuilds, memory leaks, before/after proof for each fix |
 | Quality | dark mode, large text, small screens, accessibility, empty and error states |
 
-249 cases are ready in [`catalog.psv`](skills/mobile-app-audit/assets/catalog.psv), a plain text file you can extend.
+258 cases are ready in [`catalog.psv`](skills/mobile-app-audit/assets/catalog.psv), a plain text file you can extend.
 
 The load and brute-force checks are **bounded and staging-only**: they send a short, capped burst to prove whether a defence fires, then stop. They never run the real attack and refuse to touch a production host. See [SECURITY.md](SECURITY.md).
 
@@ -103,6 +104,7 @@ In `audit_output/<run>/`:
 | `api_probe.py` | one request, a race, a repeat, or a header and TLS check, on allowed hosts only |
 | `load_test.py` | bounded burst, capacity ramp, flood/rate-limit, brute-force lockout and double-payment checks on staging hosts only |
 | `privacy_sweep.py` | reads captured responses and flags anything sensitive that should not leave the server |
+| `senior_review.py` | static senior-developer review of the source: build hardening, dependencies, licences, secure storage, permissions, error handling, analyzer and architecture |
 | `secret_scan.py` | leaked keys in code, Git history and the built app |
 
 ## Limits

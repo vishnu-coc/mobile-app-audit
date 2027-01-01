@@ -84,3 +84,22 @@ PRIV-01 | local | privacy_sweep.py over all captured evidence; also read each /m
 PRIV-02 | local | net_lab.py rule "*" status=500 and send malformed input; the error body must not show a stack trace or SQL
 PRIV-03 | local | device.py logs-start, sign in and use the app, logs-stop; search the log for emails, tokens and passwords
 PRIV-04 | local | compare response_fields in each probe file with what the screen actually shows
+LIFE-07 | local | device.py or adb: send the app to background with `adb shell input keyevent KEYCODE_HOME`, wait, reopen with `adb shell monkey -p <id> 1`; take a picture before and after and check state is kept
+LIFE-08 | local | net_lab.py point the app through the proxy, then drop it mid-use (stop the proxy or `adb shell svc wifi disable && adb shell svc data disable`); confirm a clear offline message, no crash
+LIFE-09 | local | after LIFE-08 restore the network (`adb shell svc wifi enable`); confirm the app recovers and data reloads without a restart
+LIFE-10 | local | simulate the system killing the app: `adb shell am kill <id>` (or `adb shell am send-trim-memory <id> COMPLETE`), reopen, confirm the screen and unsaved input are restored
+LIFE-12 | local | rotate with `adb shell settings put system accelerometer_rotation 1 && adb shell content insert --uri content://settings/system --bind name:s:user_rotation --bind value:i:1`; confirm no lost state or overflow
+LINK-01 | local | `adb shell am start -a android.intent.action.VIEW -d "<scheme>://<path>"` cold (after force-stop) and warm; confirm the right screen opens both times
+LINK-02 | local | fire a deep link to a logged-in-only screen while signed out (`adb shell am start -W -a android.intent.action.VIEW -d "<deeplink>"`); confirm it lands on login, not the protected screen
+OFFLINE-01 | local | load data online, go offline (`adb shell svc wifi disable && adb shell svc data disable`), reopen the screen; confirm cached data still shows
+OFFLINE-02 | local | edit while offline, come back online; confirm the change syncs exactly once (check the backend for one write, not zero or many)
+UI-14 | local | turn on TalkBack or run the Accessibility Scanner; check every control has a label (Semantics), contrast passes and the layout survives 200% font (`adb shell settings put system font_scale 2.0`)
+REVIEW-01 | local | senior_review.py build APP_DIR checks debuggable, minify/R8, signing, targetSdk, cleartext and backup in the Android and iOS config
+REVIEW-02 | local | senior_review.py logging APP_DIR finds print/console.log/Log.d left in the shipping code
+REVIEW-03 | local | senior_review.py deps APP_DIR flags unpinned, abandoned or out-of-registry packages in pubspec.yaml or package.json
+REVIEW-04 | local | senior_review.py licenses APP_DIR scans licence files for strong copyleft (GPL/AGPL/SSPL) that is unsafe to ship closed-source
+REVIEW-05 | local | senior_review.py storage APP_DIR flags secrets or personal data kept in SharedPreferences/NSUserDefaults/localStorage instead of the Keystore/Keychain
+REVIEW-06 | local | senior_review.py perms APP_DIR lists high-risk Android permissions that need a justification and a Data Safety entry
+REVIEW-07 | local | senior_review.py errors APP_DIR finds swallowed catch blocks and a missing crash reporter
+REVIEW-08 | local | senior_review.py analyze APP_DIR runs flutter/dart analyze if the SDK is present; fix every error before release
+REVIEW-09 | local | senior_review.py arch APP_DIR flags network calls inside build() and oversized files

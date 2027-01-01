@@ -1,6 +1,6 @@
 {
   "name": "mobile-app-audit",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Evidence-based QA, security, load and privacy audit of a mobile app on the Android emulator, with a PDF release report and a developer fix list.",
   "author": {
     "name": "vishnu-coc",
@@ -20,6 +20,8 @@
     "maestro",
     "load testing",
     "rate limiting",
-    "privacy"
+    "privacy",
+    "code review",
+    "static analysis"
   ]
 }

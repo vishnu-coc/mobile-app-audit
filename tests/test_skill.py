@@ -396,6 +396,94 @@ class Privacy(Base):
         self.assertIn("no captured responses", self.tool("privacy_sweep.py").stderr.lower())
 
 
+class Review(Base):
+    """The senior developer's static review: it reads the source and refuses a claim with no scan behind it."""
+
+    def app(self, *, debuggable=True, minify=False, sms=False, plaintext_secret=False, abandoned=False):
+        a = self.dir / "app"
+        (a / "android/app/src/main").mkdir(parents=True, exist_ok=True)
+        (a / "lib").mkdir(parents=True, exist_ok=True)
+        dbg = ' android:debuggable="true"' if debuggable else ""
+        perm = '<uses-permission android:name="android.permission.READ_SMS"/>' if sms else ""
+        (a / "android/app/src/main/AndroidManifest.xml").write_text(
+            f'<manifest>{perm}<application{dbg} android:allowBackup="false"></application></manifest>')
+        (a / "android/app/build.gradle").write_text(
+            "android { defaultConfig { targetSdkVersion 34 } buildTypes { release { "
+            + ("minifyEnabled true " if minify else "minifyEnabled false ")
+            + "signingConfig signingConfigs.release } } }")
+        deps = "  dio: ^5.0.0\n" + ("  charts_flutter: ^0.12.0\n" if abandoned else "")
+        (a / "pubspec.yaml").write_text(f"name: fixture\ndependencies:\n  flutter:\n{deps}")
+        secret = '    p.setString("auth_token", token);\n' if plaintext_secret else ""
+        (a / "lib/main.dart").write_text(
+            "import 'package:shared_preferences/shared_preferences.dart';\n"
+            "class X {\n  void save(SharedPreferences p, String token) {\n" + secret + "  }\n}\n")
+        return a
+
+    def sr(self, area, app, *a):
+        return self.tool("senior_review.py", area, str(app), *a)
+
+    def test_build_flags_debuggable_release(self):
+        r = self.sr("build", self.app(debuggable=True))
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("debuggable", r.stdout.lower())
+        d = json.loads((self.run_dir / "evidence/review/build.json").read_text())
+        self.assertEqual(d["verdict"], "FAIL")
+        self.assertTrue(any(f["severity"] == "critical" for f in d["findings"]))
+
+    def test_hardened_build_passes(self):
+        r = self.sr("build", self.app(debuggable=False, minify=True))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads((self.run_dir / "evidence/review/build.json").read_text())["verdict"], "PASS")
+
+    def test_deps_flag_abandoned_and_unpinned(self):
+        r = self.sr("deps", self.app(abandoned=True))
+        self.assertEqual(r.returncode, 1)  # abandoned package is high -> FAIL
+        self.assertIn("charts_flutter", r.stdout)
+
+    def test_storage_flags_plaintext_secret(self):
+        r = self.sr("storage", self.app(plaintext_secret=True))
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("lib/main.dart", r.stdout)
+        self.assertIn("plain storage", r.stdout)
+
+    def test_perms_flag_high_risk(self):
+        r = self.sr("perms", self.app(sms=True))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("READ_SMS", r.stdout)
+
+    def test_analyze_is_info_without_sdk(self):
+        r = self.sr("analyze", self.app())  # no flutter/dart on the test box
+        self.assertEqual(r.returncode, 0)
+        d = json.loads((self.run_dir / "evidence/review/analyze.json").read_text())
+        self.assertEqual(d["verdict"], "INFO")
+        self.assertFalse(d["reviewed"])
+
+    def test_review_claim_needs_a_scan(self):
+        # evidence that is NOT a senior_review.py file does not count for a REVIEW case
+        (self.run_dir / "evidence/screens").mkdir(parents=True, exist_ok=True)
+        (self.run_dir / "evidence/screens/x.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 40)
+        self.refuse("senior_review.py", dict(op="result", case="REVIEW-09", status="PASS",
+                    steps=["looked at it"], expected="clean", actual="clean", layers=["review"],
+                    device="code", evidence=["evidence/screens/x.png"]))
+
+    def test_ledger_ingest_and_report(self):
+        from pypdf import PdfReader
+        app = self.app(debuggable=True, sms=True)
+        self.ok("senior_review.py", "arch", str(app), "--name", "arch")  # arch is clean -> exit 0
+        self.sr("build", app)  # build FAILs (exits 1); we ingest the evidence file below
+        self.accept(dict(op="review", case="REVIEW-09", **{"from": "evidence/review/arch.json"}))
+        self.assertEqual(next(c["status"] for c in self.ledger()["cases"] if c["id"] == "REVIEW-09"), "PASS")
+        # a FAIL area needs a bug first
+        self.refuse("File the bug first", dict(op="review", case="REVIEW-01", **{"from": "evidence/review/build.json"}))
+        self.accept(self.bug(title="Debuggable release", module="REVIEW", layer="frontend", evidence=["evidence/review/build.json"]),
+                    dict(op="review", case="REVIEW-01", bug="BUG-001", **{"from": "evidence/review/build.json"}))
+        self.assertEqual(next(c["status"] for c in self.ledger()["cases"] if c["id"] == "REVIEW-01"), "FAIL")
+        self.complete()
+        self.ok("build_report.py")
+        text = "\n".join(p.extract_text() for p in PdfReader(str(self.run_dir / "Mobile_App_Production_Readiness_Audit_Report.pdf")).pages)
+        self.assertIn("Senior developer review", text)
+
+
 @unittest.skipIf(os.name == "nt", "the stand-in adb is a script")
 class Device(Base):
     def setUp(self):
