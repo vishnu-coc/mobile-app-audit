@@ -68,10 +68,14 @@ Set test accounts as environment variables before starting Claude Code. Never ty
 | Features | sign-in, onboarding, profile, search, booking, chat, calls, payments, notifications, uploads, offline use |
 | Server behaviour | rules enforced by the server, two users at once, missing fields, errors, slow or silent servers |
 | Security | 20 checks: leaked keys (code, Git history, built app), reading other users' data, field tampering, rate limits, tokens, HTTPS and more |
+| Load and resilience | 100 people hitting sign-up in the same second, the crowd size where it breaks, whether one bot can flood a route, whether repeated wrong passwords get locked out, and what a double-tap on Pay does |
+| Privacy before production | reads every captured response and flags passwords, hashes, tokens, card or personal data that should never leave the server, plus stack traces and SQL in error bodies |
 | Speed (Flutter) | profile mode, performance overlay, slow frames and their cause, widget rebuilds, memory leaks, before/after proof for each fix |
 | Quality | dark mode, large text, small screens, accessibility, empty and error states |
 
-239 cases are ready in [`catalog.psv`](skills/mobile-app-audit/assets/catalog.psv), a plain text file you can extend.
+249 cases are ready in [`catalog.psv`](skills/mobile-app-audit/assets/catalog.psv), a plain text file you can extend.
+
+The load and brute-force checks are **bounded and staging-only**: they send a short, capped burst to prove whether a defence fires, then stop. They never run the real attack and refuse to touch a production host. See [SECURITY.md](SECURITY.md).
 
 ## What you get
 
@@ -97,6 +101,8 @@ In `audit_output/<run>/`:
 | `flutter_http.mjs` | requests of a running Flutter app |
 | `device.py` | emulator control: network, permissions, dark mode, kill, logs with crash summary |
 | `api_probe.py` | one request, a race, a repeat, or a header and TLS check, on allowed hosts only |
+| `load_test.py` | bounded burst, capacity ramp, flood/rate-limit, brute-force lockout and double-payment checks on staging hosts only |
+| `privacy_sweep.py` | reads captured responses and flags anything sensitive that should not leave the server |
 | `secret_scan.py` | leaked keys in code, Git history and the built app |
 
 ## Limits

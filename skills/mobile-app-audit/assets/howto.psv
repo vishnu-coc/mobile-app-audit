@@ -74,3 +74,13 @@ PERF-15 | phone | flutter_perf.mjs record during the animation, profile build
 AUTO-03 | local | write one integration test for the main journey if the project has none, and run it
 AUTO-04 | local | run the backend's own test command
 AUTO-05 | local | flutter test --coverage, then audit.py coverage coverage/lcov.info
+LOAD-01 | local | seed nothing; load_test.py burst POST /register --n 100 --concurrency 100 --json-file reg.json --unique email, then read the accounts table for duplicates
+LOAD-02 | local | load_test.py ramp GET /feed --steps 10,25,50,100,200 --as A; the capacity limit is where errors climb
+LOAD-03 | local | load_test.py rate POST /login --rps 50 --seconds 10 --json-file wrong.json; PASS if 429 appears
+LOAD-04 | local | load_test.py double POST /payments --n 6 --json-file pay.json --as A; PASS only if exactly one succeeds
+LOAD-05 | local | load_test.py lockout POST /login --json-file wrong.json --max 25; PASS if a lockout or throttle appears first
+LOAD-06 | local | after LOAD-01 or LOAD-02, read the database for half-written rows, orphans and broken links
+PRIV-01 | local | privacy_sweep.py over all captured evidence; also read each /me and list response by eye
+PRIV-02 | local | net_lab.py rule "*" status=500 and send malformed input; the error body must not show a stack trace or SQL
+PRIV-03 | local | device.py logs-start, sign in and use the app, logs-stop; search the log for emails, tokens and passwords
+PRIV-04 | local | compare response_fields in each probe file with what the screen actually shows

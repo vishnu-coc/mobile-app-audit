@@ -92,7 +92,7 @@ def steps(name, items):
 
 
 backend = subprocess.Popen([sys.executable, str(ROOT / "tests" / "demo_backend.py"), "8099"])
-(APP / "audit.config.json").write_text(json.dumps(dict(app_name="Demo app (end-to-end test)", app_id="com.example.demo_pair", environment="local demo", api_base="http://127.0.0.1:8099/api", test_hosts=["127.0.0.1"],
+(APP / "audit.config.json").write_text(json.dumps(dict(app_name="Demo app (end-to-end test)", app_id="com.example.demo_pair", environment="local demo", api_base="http://127.0.0.1:8099/api", test_hosts=["127.0.0.1"], health_path="/health",
     login=dict(path="/auth/login2", body=dict(email="{email}", password="{password}"), token_field="data.accessToken"), accounts=dict(A=dict(email_env="TEST_A_EMAIL", password_env="TEST_A_PASSWORD")))))
 sh("adb", "-s", SERIAL, "shell", "settings put global hide_error_dialogs 1")
 sh("adb", "-s", SERIAL, "shell", "wm size 720x1600; wm density 280")   # a software-drawn emulator needs a small screen
@@ -240,6 +240,23 @@ def _():
 def _():
     py("api_probe.py", "login", "A", "--name", "login-A")
     has(py("api_probe.py", "GET", "/users/b", "--as", "A", "--name", "SEC-007", "--expect", "403,404", ok=False), "UNEXPECTED")
+
+
+@step("load tests find the planted weaknesses on staging")
+def _():
+    (APP / "reg.json").write_text('{"email":"u@example.com","password":"x"}')
+    (APP / "wrong.json").write_text('{"username":"a","password":"wrong"}')
+    (APP / "pay.json").write_text('{"key":"o1","amount":1}')
+    has(py("load_test.py", "burst", "POST", "/register", "--name", "LOAD-01", "--n", "40", "--concurrency", "40", "--json-file", "reg.json", "--unique", "email"), "201=40")
+    has(py("load_test.py", "rate", "POST", "/auth/login", "--name", "LOAD-03", "--rps", "40", "--seconds", "2", "--json-file", "wrong.json", ok=False), "overwhelm")     # no limit -> FAIL
+    has(py("load_test.py", "rate", "POST", "/login_rate", "--name", "LOAD-03b", "--rps", "40", "--seconds", "2", "--json-file", "wrong.json"), "cannot flood")            # limited -> PASS
+    has(py("load_test.py", "double", "POST", "/pay_double", "--name", "LOAD-04", "--n", "6", "--json-file", "pay.json", ok=False), "charge")                              # not idempotent -> FAIL
+    has(py("load_test.py", "burst", "POST", "https://api.prod.example/register", "--name", "NOPE", "--n", "3", "--json-file", "reg.json", ok=False), "production")        # never production
+
+
+@step("privacy sweep flags data that should not leave the server")
+def _():
+    has(py("privacy_sweep.py", ok=False), "password_hash")   # /me and /users return a hash: critical
 
 
 @step("secret scan reads the built app")

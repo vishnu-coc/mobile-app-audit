@@ -89,4 +89,6 @@ For figures from `flutter_perf.mjs` or `device.py perf` do not type them: `{"op"
 
 The layer `perf` (PERF-01, 02, 10, 11, 15) means timed in a profile or release build, with the tool's file as evidence. A PASS also needs a physical phone; on an emulator record PARTIAL.
 
+For a load or resilience result, take it straight from `load_test.py`: `{"op":"load","case":"LOAD-03","from":"evidence/load/LOAD-03.json"}`. It reads the verdict, finding and numbers from the file, stores them for the report's "Load and resilience" section, and sets the case PASS or FAIL for you. A FAIL needs a bug first, then link it: `{"op":"load","case":"LOAD-05","bug":"BUG-012","from":"..."}`. The layer `load` (LOAD-01..06) means a `load_test.py` run backs the claim. See `references/load.md`.
+
 `method`: active_test, config_inspection, scan or code_review. Reading code alone never earns a security PASS.

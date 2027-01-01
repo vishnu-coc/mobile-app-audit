@@ -15,14 +15,14 @@ import argparse, contextlib, hashlib, json, re, sys
 from datetime import datetime
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import COMPILED, die, find_run, load_config, lock, now, redact, write_json
+from common import COMPILED, die, find_run, load_config, lock, now, redact, redact_obj, write_json
 
 HERE = Path(__file__).resolve().parent.parent
 STATUSES = ["PASS", "FAIL", "PARTIAL", "BLOCKED", "NOT_TESTED", "NA"]
 OUT = {"NA", "EXCLUDED"}  # not part of this app, or taken out of scope by its owner
 SEVS = ["critical", "high", "medium", "low", "informational"]
 RANK = {s: i for i, s in enumerate(SEVS)}
-LAYERS = {"ui", "api", "db", "media", "log", "perf"}  # perf: timed in a profile or release build
+LAYERS = {"ui", "api", "db", "media", "log", "perf", "load"}  # perf: profile build; load: a load_test.py run
 CATEGORIES = ["Authentication", "Onboarding", "Profile", "Matching", "Chat", "Audio/video calls", "Booking",
               "Subscriptions", "Notifications", "Frontend UI/UX", "Backend APIs", "Database", "Security",
               "Performance", "Stability", "Automated test coverage"]
@@ -229,6 +229,10 @@ def op_result(run, L, op):
         rec.update(steps=txt(op["steps"]), expected=txt(op["expected"]), actual=txt(op["actual"]),
                    layers=sorted(layers), device=txt(op["device"]), evidence=evidence(run, L, op["evidence"]))
         missing = set(c["needs"]) - layers
+        if "load" in c["needs"] and st in ("PASS", "FAIL"):
+            if not any(e["path"].startswith("evidence/load/") and e["path"].endswith(".json") for e in rec["evidence"]):
+                raise Bad(f"{c['id']} needs a file from load_test.py as evidence (evidence/load/...). A load or resilience "
+                          "claim without a run behind it is not proof.")
         if "perf" in c["needs"] and st in ("PASS", "FAIL"):
             proof = perf_proof(run, rec["evidence"])
             real = [x for x in proof if x[0] != "debug"]
@@ -423,6 +427,37 @@ def op_optimization(run, L, op):
                                                   build=d["build"], emulator=d["emulator"], enough=d["enoughRuns"], rows=rows, evidence=ev))
 
 
+def op_load(run, L, op):
+    """Ingest one load_test.py result file, so the report can show what the crowd or the bot did."""
+    need(op, "from")
+    ev = evidence(run, L, [op["from"]])
+    try:
+        d = json.loads((run / ev[0]["path"]).read_text(encoding="utf-8"))
+        mode = d["mode"]
+    except (ValueError, KeyError, TypeError):
+        raise Bad(f"{op['from']} is not a file from load_test.py")
+    rec = dict(at=now(), mode=mode, title=txt(op.get("title", "")), request=redact_obj(d.get("request", {})),
+               verdict=d.get("verdict", "INFO"), finding=txt(d.get("finding", "")), seconds=d.get("seconds"),
+               health_before=d.get("health_before"), health_after=d.get("health_after"), server_crashed=bool(d.get("server_crashed")),
+               status_spread=d.get("status_spread"), latency_ms=d.get("latency_ms"), steps=d.get("steps"),
+               concurrency=d.get("concurrency"), capacity_limit=d.get("capacity_limit"), sent=d.get("sent"),
+               attempts_before_defence=d.get("attempts_before_defence"), evidence=ev)
+    L.setdefault("load", []).append(rec)
+    for m in d.get("metrics", []):  # burst latency/throughput also show in the performance table
+        L["metrics"].append(dict({k: txt(m.get(k, "")) for k in ("name", "value", "unit", "condition", "target", "samples")},
+                                 build="", verdict=m.get("verdict", "INFO"), evidence=ev))
+    if op.get("case"):
+        if rec["verdict"] == "FAIL" and not op.get("bug"):
+            raise Bad(f"{op['from']} is a FAIL. File the bug first, then pass bug=BUG-xxx so the case links to it.")
+        needs = get(L, "cases", op["case"])["needs"]
+        layers = sorted({l for l in needs if l != "db"} | {"load"})  # a load run covers api and load; storage (db) is checked separately
+        op_result(run, L, dict(op="result", case=op["case"], status="PASS" if rec["verdict"] != "FAIL" else "FAIL",
+                               steps=[f"load_test.py {mode}: {d['request'].get('method')} {d['request'].get('url')}"],
+                               expected="The app survives the crowd or refuses the bot", actual=rec["finding"],
+                               layers=layers, device="API", evidence=[ev[0]["path"]],
+                               **({"bug": op["bug"]} if rec["verdict"] == "FAIL" else {})))
+
+
 def op_change(run, L, op):
     need(op, "bug", "files", "summary", "authorized_by")
     if not L["config"].get("allow_fixes"):
@@ -580,10 +615,10 @@ def problems(run, L):
     """(errors, warnings): errors stop the report from being called final."""
     err, warn = [], []
     use = {}
-    for coll in ("cases", "bugs", "security", "endpoints", "metrics", "optimizations"):
+    for coll in ("cases", "bugs", "security", "endpoints", "metrics", "optimizations", "load"):
         for x in L.get(coll, []):
             recs = x["history"][-1:] if coll == "cases" else [x]
-            name = x.get("id") or x.get("name") or x.get("title") or f"{x.get('method')} {x.get('path')}"
+            name = x.get("id") or x.get("name") or x.get("title") or x.get("mode") or f"{x.get('method')} {x.get('path')}"
             for r in recs:
                 for e in r.get("evidence", []):
                     p = run / e["path"]
@@ -637,7 +672,7 @@ def cmd_init(a):
     out = Path(a.out or Path(a.config).resolve().parent / "audit_output")
     rid = datetime.now().strftime("%Y%m%d-%H%M%S")
     run = out / rid
-    for d in ("evidence/screens", "evidence/api", "evidence/logs", "evidence/security", "evidence/perf", "evidence/tests"):
+    for d in ("evidence/screens", "evidence/api", "evidence/logs", "evidence/security", "evidence/perf", "evidence/load", "evidence/tests"):
         (run / d).mkdir(parents=True, exist_ok=True)
     mods, cases = load_catalog(a.catalog or HERE / "assets" / "catalog.psv")
     L = dict(version=1, run_id=rid, started=now(), started_ts=datetime.now().timestamp(),

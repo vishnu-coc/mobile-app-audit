@@ -475,6 +475,27 @@ def build(run, draft):
     st = [c for c in L["cases"] if (c["module"] == "LIFE" or c["id"] in ("PERF-14", "PERF-13", "PERF-09")) and c["status"] in ("PASS", "FAIL", "PARTIAL")]
     X.append(grid(["Case", "Title", "Observed", "Result"], [[c["id"], c["title"], trunc(latest(c)["actual"], 220), (LABEL[c["status"]], STATUS_COL[c["status"]])] for c in st], (12, 28, 45, 15), empty="No stability case was executed."))
 
+    load = L.get("load", [])
+    if load:
+        sec("Load and resilience", "What happened under a crowd and against a single fast client. Staging only; a successful load test can slow the server, so it is never run against production.")
+        VLABEL = {"PASS": "Held", "FAIL": "Failed", "INFO": "Measured"}
+        rows = [[d["mode"], trunc((d["request"].get("method", "") + " " + d["request"].get("url", "")).strip(), 52),
+                 (VLABEL.get(d["verdict"], d["verdict"]), STATUS_COL.get(d["verdict"], GREY)), trunc(d["finding"], 150)] for d in load]
+        X.append(grid(["Test", "Endpoint", "Result", "Finding"], rows, (12, 26, 12, 50)))
+        crashed = [d for d in load if d.get("server_crashed")]
+        if crashed:
+            X += [Spacer(1, 6), P("The server stopped answering under load in: " + ", ".join(d["mode"] for d in crashed) + ". A crowd could take the app down.", "body")]
+        ramp = next((d for d in load if d.get("steps")), None)
+        if ramp and any(r.get("p99_ms") for r in ramp["steps"]):
+            pts = [(f"{r['concurrency']}", r.get("p99_ms") or 0, CRIT if r.get("errors") or r.get("server_went_down") else ACCENT) for r in ramp["steps"]]
+            X += [Spacer(1, 10), KeepTogether([bars("Capacity: 99th percentile response time as the crowd grows (users at once \u2192 ms)", pts, " ms")])]
+            if ramp.get("capacity_limit"):
+                X.append(P(f"Errors or runaway latency began around {ramp['capacity_limit']} users at once.", "soft"))
+        for d in load:
+            if d.get("status_spread"):
+                X += [Spacer(1, 6), P(f"<b>{T(d['mode'])}</b> response spread: " + T(", ".join(f"{k} \u00d7 {v}" for k, v in d["status_spread"].items()))
+                                      + (f"; latency p99 {d['latency_ms']['p99']} ms" if d.get("latency_ms", {}).get("p99") else ""), raw=True)]
+
     sec("Screenshots and evidence", "One screenshot per executed case. All evidence files stay in the run folder.")
     pics = []
     for c in L["cases"]:
@@ -547,11 +568,12 @@ def build(run, draft):
 
     sec("Evidence index", "Hashes show whether a file changed after it was recorded.")
     idx = {}
-    for coll in ("cases", "bugs", "security", "endpoints", "metrics", "optimizations"):
+    for coll in ("cases", "bugs", "security", "endpoints", "metrics", "optimizations", "load"):
         for x in L.get(coll, []):
             for r in (x["history"] if coll == "cases" else [x]):
                 for e in r.get("evidence", []):
-                    idx.setdefault((e["path"], e["sha256"]), set()).add(x.get("id") or x.get("name") or x.get("title") or f"{x['method']} {x['path']}")
+                    label = x.get("id") or x.get("name") or x.get("title") or x.get("mode") or f"{x.get('method', '')} {x.get('path', '')}".strip()
+                    idx.setdefault((e["path"], e["sha256"]), set()).add(label or "evidence")
     X.append(grid(["File", "SHA-256", "Supports"], [[p, h[:16], ", ".join(sorted(u))] for (p, h), u in sorted(idx.items())], (48, 20, 32), "small"))
 
     sec("Appendix: every test case")

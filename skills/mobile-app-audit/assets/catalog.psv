@@ -290,3 +290,17 @@ AUTO-02 | high | log | 1 | Unit and widget tests pass
 AUTO-03 | high | log | 1 | Integration tests pass on the emulator
 AUTO-04 | medium | log | 1 | API tests pass
 AUTO-05 | medium | log | 1 | Coverage measured on critical paths
+
+[LOAD] Load and resilience | Stability | optional
+LOAD-01 | critical | api,load | 1 | Many sign-ups at the same second: the server stays up and makes no duplicate or corrupt accounts
+LOAD-02 | high | load | 1 | Capacity: the number of users at once where errors climb or latency runs away
+LOAD-03 | critical | api,load | 1 | One fast client cannot flood the server: rate limiting kicks in
+LOAD-04 | high | api,load,db | 1 | Clicking pay or submit twice creates one charge or record, not several
+LOAD-05 | high | api,load | 1 | Login is locked or throttled before a bot can try many passwords
+LOAD-06 | high | load,db | 1 | No half-written or corrupt records are left behind after an overload
+
+[PRIV] Data privacy and exposure | Backend APIs | core
+PRIV-01 | critical | api | 1 | No response returns a password, hash, token or another person's private data
+PRIV-02 | high | api | 1 | Errors do not leak stack traces, SQL, file paths or server internals
+PRIV-03 | medium | log | 1 | No personal data, password or token is written to the device logs
+PRIV-04 | medium | api | 1 | Only the fields the screen needs are returned, not the whole record

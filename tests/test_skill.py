@@ -37,7 +37,7 @@ class Base(unittest.TestCase):
             except OSError:
                 time.sleep(0.1)
         self.cfg = {"app_name": "Demo", "app_id": "com.example.demo_pair", "environment": "staging", "api_base": f"http://127.0.0.1:{self.port}/api", "test_hosts": ["127.0.0.1"],
-                    "production_hosts": ["api.demo.example"], "login": {"path": "/auth/login2", "body": {"email": "{email}", "password": "{password}"}, "token_field": "data.accessToken"},
+                    "production_hosts": ["api.demo.example"], "health_path": "/health", "login": {"path": "/auth/login2", "body": {"email": "{email}", "password": "{password}"}, "token_field": "data.accessToken"},
                     "accounts": {"A": {"email_env": "TEST_A_EMAIL", "password_env": "TEST_A_PASSWORD"}, "B": {"token_env": "TEST_B_TOKEN"}}, "allow_fixes": True}
         (self.dir / "audit.config.json").write_text(json.dumps(self.cfg), encoding="utf-8")
         self.ok("audit.py", "init", "--config", "audit.config.json")
@@ -309,6 +309,91 @@ class NetLab(Base):
     def test_wrong_use(self):
         self.assertIn("unknown action", self.tool("net_lab.py", "rule", "/x", "explode").stderr)
         self.assertIn("not listed under test_hosts", self.tool("net_lab.py", "serve", "--to", "https://api.other.example").stderr)
+
+
+class Load(Base):
+    """Load and resilience: a crowd, a flood, a bot and a double tap — all bounded, staging only."""
+
+    def body(self, name, obj):
+        (self.dir / name).write_text(json.dumps(obj))
+        return name
+
+    def load(self, *a):
+        return self.tool("load_test.py", *a)
+
+    def test_production_is_refused(self):
+        b = self.body("r.json", {"email": "u@example.com", "password": "x"})
+        r = self.load("burst", "POST", "https://api.demo.example/register", "--name", "X", "--n", "3", "--json-file", b)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("production", r.stderr.lower())
+
+    def test_crowd_stays_up(self):
+        b = self.body("r.json", {"email": "u@example.com", "password": "x"})
+        out = self.ok("load_test.py", "burst", "POST", "/register", "--name", "LOAD-01", "--n", "40", "--concurrency", "40", "--json-file", b, "--unique", "email")
+        self.assertIn("201=40", out)  # 40 distinct sign-ups, no duplicate collision
+        d = json.loads((self.run_dir / "evidence/load/LOAD-01.json").read_text())
+        self.assertEqual((d["ok"], d["health_after"]), (40, True))
+
+    def test_capacity_limit(self):
+        out = self.ok("load_test.py", "ramp", "GET", "/feed_cap", "--name", "LOAD-02", "--steps", "10,40,130")
+        d = json.loads((self.run_dir / "evidence/load/LOAD-02.json").read_text())
+        self.assertTrue(d["capacity_limit"], out)
+
+    def test_rate_limit_verdicts(self):
+        b = self.body("w.json", {"email": "a@example.com", "password": "wrong"})
+        bad = self.load("rate", "POST", "/auth/login", "--name", "LOAD-03-bad", "--rps", "40", "--seconds", "2", "--json-file", b)
+        self.assertEqual((bad.returncode, "FAIL" in bad.stdout), (1, True))
+        good = self.load("rate", "POST", "/login_rate", "--name", "LOAD-03-good", "--rps", "40", "--seconds", "2", "--json-file", b)
+        self.assertEqual(good.returncode, 0)
+        self.assertIn("429", good.stdout)
+
+    def test_lockout_verdicts(self):
+        b = self.body("w.json", {"username": "admin", "password": "wrong"})
+        bad = self.load("lockout", "POST", "/auth/login", "--name", "L-bad", "--json-file", b, "--max", "15")
+        self.assertEqual((bad.returncode, "FAIL" in bad.stdout), (1, True))
+        good = self.load("lockout", "POST", "/login_rate", "--name", "L-good", "--json-file", b, "--max", "15")
+        self.assertEqual(good.returncode, 0)
+        saved = (self.run_dir / "evidence/load/L-bad.json").read_text()
+        self.assertNotIn("wrong", json.loads(saved)["request"]["body"]["password"])  # password redacted
+
+    def test_double_payment(self):
+        b = self.body("pay.json", {"key": "order-1", "amount": 100})
+        bad = self.load("double", "POST", "/pay_double", "--name", "LOAD-04-bad", "--n", "6", "--json-file", b)
+        self.assertEqual((bad.returncode, "FAIL" in bad.stdout), (1, True))
+        good = self.load("double", "POST", "/pay_idem", "--name", "LOAD-04-good", "--n", "6", "--json-file", b)
+        self.assertIn("Exactly one", good.stdout)
+        self.assertEqual(good.returncode, 0)
+
+    def test_ledger_ingest_and_report(self):
+        from pypdf import PdfReader
+        b = self.body("w.json", {"email": "a@example.com", "password": "wrong"})
+        self.ok("load_test.py", "rate", "POST", "/login_rate", "--name", "LOAD-03", "--rps", "40", "--seconds", "2", "--json-file", b)
+        self.accept(dict(op="load", case="LOAD-03", **{"from": "evidence/load/LOAD-03.json"}))
+        self.assertEqual(next(c["status"] for c in self.ledger()["cases"] if c["id"] == "LOAD-03"), "PASS")
+        # a FAIL needs a bug first
+        self.load("double", "POST", "/pay_double", "--name", "LOAD-04", "--n", "5", "--json-file", self.body("p.json", {"key": "k", "amount": 1}))
+        self.refuse("File the bug first", dict(op="load", case="LOAD-04", **{"from": "evidence/load/LOAD-04.json"}))
+        self.accept(self.bug(title="Double charge", module="BOOK", evidence=["evidence/load/LOAD-04.json"]),
+                    dict(op="load", case="LOAD-04", bug="BUG-001", **{"from": "evidence/load/LOAD-04.json"}))
+        self.assertEqual(next(c["status"] for c in self.ledger()["cases"] if c["id"] == "LOAD-04"), "FAIL")
+        self.complete()
+        self.ok("build_report.py")
+        text = "\n".join(p.extract_text() for p in PdfReader(str(self.run_dir / "Mobile_App_Production_Readiness_Audit_Report.pdf")).pages)
+        self.assertIn("Load and resilience", text)
+
+
+class Privacy(Base):
+    def test_sweep_flags_sensitive_fields(self):
+        self.tool("api_probe.py", "GET", "/users/a", "--as", "B", "--name", "PRIV-idor")  # IDOR: returns user A's record
+        r = self.tool("privacy_sweep.py")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)  # a critical leak makes it exit non-zero
+        self.assertIn("password_hash", r.stdout)
+        self.assertIn("Sensitive field", r.stdout)
+        d = json.loads((self.run_dir / "evidence/security/privacy-sweep.json").read_text())
+        self.assertTrue(any(h["severity"] == "critical" for h in d["findings"]))
+
+    def test_sweep_needs_captured_responses(self):
+        self.assertIn("no captured responses", self.tool("privacy_sweep.py").stderr.lower())
 
 
 @unittest.skipIf(os.name == "nt", "the stand-in adb is a script")
